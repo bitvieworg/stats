@@ -55,7 +55,7 @@ header a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px
 h1, h2 { font-family: var(--display); font-weight: 800; margin: 0; text-wrap: balance; letter-spacing: 0; }
 h2 { font-size: clamp(25px, 6.6cqw, 36px); line-height: 1.08; margin-bottom: 10px; }
 h3 { font-size: 15px; font-weight: 600; margin: 0 0 6px; text-wrap: balance; }
-section { margin-top: 88px; }
+section { margin-top: 88px; scroll-margin-top: 20px; }
 .sub { color: var(--soft); margin: 0 0 16px; max-width: 36em; }
 .note { font-size: 14px; color: var(--soft); margin: 14px 0 0; max-width: 36em; }
 
@@ -152,6 +152,32 @@ section { margin-top: 88px; }
 .upkey .h::before { width: 6px; height: calc(6px + 16px * var(--h)); background: var(--off); margin-bottom: 3px; }
 .upbad { margin-top: 32px; }
 
+/* The ruler: a line per kind of request on one scale of milliseconds, a grey line at every ten times. Our servers' work is the
+   orange square with its figure on its left, the whole wait the ink one with its figure on its right, so neither covers the other.
+   The figures' room stays outside the scale. */
+.ruler { --left: 60px; --right: 30px; margin-top: 24px; }
+.ruler .scale { position: relative; height: 18px; margin: 0 var(--right) 0 var(--left); font-size: 12px; line-height: 1; color: var(--soft); }
+.ruler .scale span { position: absolute; top: 0; translate: -50%; padding: 0; white-space: nowrap; }
+.ruler h3 { margin: 22px 0 6px; }
+.ruler h3:first-child { margin-top: 0; }
+.ruler ol { list-style: none; margin: 0; padding: 0; }
+.ruler li { border-top: 1px solid var(--line); padding-top: 7px; font-size: 14px; line-height: 1.3; }
+.ruler p { margin: 0; } .ruler b { font-weight: 600; }
+.ruler p span { color: var(--soft); font-size: 13px; }
+.ruler p:first-child span { display: block; overflow-wrap: anywhere; }
+.ruler .moved { margin-top: 3px; color: var(--soft); font-size: 13px; } .ruler .moved b { color: var(--ink); }
+.ruler .moved i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
+.ruler li div { position: relative; height: 26px; margin: 2px var(--right) 0 var(--left); box-shadow: 1px 0 var(--line); background: linear-gradient(var(--soft), var(--soft)) var(--one) 0 / 1px 100% no-repeat, linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / calc(100% / var(--tens)); }
+.ruler div > * { position: absolute; top: 50%; translate: 0 -50%; white-space: nowrap; background: var(--ground); padding: 0 3px; }
+.ruler div > b { right: calc(100% - min(var(--work), var(--was, 100%)) + 8px); } .ruler div > .right { right: auto; left: calc(var(--work) + 8px); }
+.ruler div > span { left: calc(var(--wait) + 6px); color: var(--soft); font-size: 13px; }
+.ruler div > i { width: 12px; height: 12px; padding: 0; border-radius: 2px; translate: -50% -50%; left: var(--work); background: var(--count); }
+.ruler div > .wait { width: 8px; height: 8px; border-radius: 1.5px; left: var(--wait); background: var(--ink); }
+.ruler .was, .unit.was i { background: var(--ground); box-shadow: inset 0 0 0 1.5px var(--count); }
+.ruler div > .was { left: var(--was); }
+.ruler div > .trip { left: var(--work); right: calc(100% - var(--wait)); width: auto; height: 1px; border-radius: 0; translate: 0 -50%; background: var(--soft); }
+.unit.wait { --c: var(--ink); } .unit.wait i { width: 8px; height: 8px; margin: 0 1px; }
+
 /* Every other count, compact: each breakdown a heading and one wrapped line of its biggest values. */
 .tally { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px 40px; }
 .tally div { border-top: 1px solid var(--line); padding-top: 8px; }
@@ -188,7 +214,7 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
   .col small { font-size: 13px; }
   .cols > .brk { margin-bottom: calc(2.5 * 13px * 1.25 + 4px); }
   .unit, .close, .note { font-size: 15px; }
-  .unit i { width: 12px; height: 12px; }
+  .unit i { width: 12px; height: 12px; } .unit.wait i { margin: 0 2px; }
   .unit.change i { width: 12px; height: 15px; transform: translate(5.5px, 2px); }
   section { margin-top: 104px; }
   .held div { grid-template-columns: 0.4fr 1fr; }
@@ -198,6 +224,10 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line);
   .bands p { display: contents; }
   .bands li > *, .bands p > * { grid-row: 1; }
   .bands p span:first-child { grid-column: 1; } .bands div { grid-column: 2; margin-top: 3px; } .bands b { grid-column: 3; } .bands p span:last-child { grid-column: 4; }
+  .ruler { --name: 336px; } .ruler .scale, .ruler li div { margin-left: calc(var(--name) + 60px); }
+  .ruler .scale { margin-top: -20px; margin-bottom: 2px; }
+  .ruler li { display: grid; padding: 7px 0; }
+  .ruler li > * { grid-area: 1 / 1; }  .ruler li > p { width: var(--name); } .ruler li > .moved { grid-row: 2; width: calc(var(--name) + 56px); } .ruler li div { grid-row: 1 / 3; height: auto; margin-block: -7px; }
   .pair { grid-template-columns: 1fr 1fr; gap: 64px; margin-top: 72px; }
   .pair .cols { --gap: 8px; --brk: 32px; }
   .duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; }

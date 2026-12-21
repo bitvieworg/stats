@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Pull Bitview's traffic from Cloudflare's GraphQL Analytics API into data/, then commit and push.
+"""Pull Bitview's traffic from Cloudflare's GraphQL Analytics API, and how long its answers took from its servers' own
+request logs, into data/, then commit and push.
 
 Run every hour by a LaunchAgent, from the repo, as `git show HEAD:pull.py | python3 -I -`: only committed code runs, and this
 file imports nothing local so that stays true.
@@ -14,6 +15,9 @@ can be filtered by host, so they give every number they can, and a day records t
 daily rollups count the whole zone: they give a day's unique IPs and IP classes (ZONE_ONLY), which nothing else has, and
 every field of the days older than the sampled window.
 
+Each server reads its own log, over ssh, with this same file (read_log): a path is mapped to its API template in that server's
+memory, and only counts per template, hour and time taken come back.
+
 Each run writes data/now.json: when it ran, the last complete hour, the public hosts, and the status of the tunnels
 serving the zone.
 
@@ -25,8 +29,11 @@ Per UTC day D, "final" meaning D ended over an hour ago:
   D not final                                 -> its complete hours pulled for the public hosts, rewritten each run
   D inside the daily window (~1 year)         -> ZONE_ONLY rewritten each run; a day without "hosts" also gets its totals
                                                  and their breakdowns (MAPS) from there, for the whole zone
-  D final, inside the sampled window, no "endpoints"                  -> its origin times per API template pulled once (a new day,
-                                                    a day from before they were, or one just pulled whole), newest first
+  D final, inside the sampled window, no "wait" in data/endpoints/    -> its origin times per API template pulled once (a new day,
+                                                    or one just pulled whole), newest first
+  D final, in the last 7 (what the logs hold), no "work"              -> read from the logs of the servers that served it
+  the same, with servers "missing" (off, unreachable)                 -> read again once all of them answer, kept when that
+                                                                         finds more (a rebuilt server starts a new log)
   D inside the firewall window (~30 days)     -> firewall events per hour, and by action, feature and rule, rewritten
                                                  each run for the public hosts, 0 when none
   D older than Cloudflare keeps               -> kept as stored, never touched
@@ -35,8 +42,11 @@ Per UTC day D, "final" meaning D ended over an hour ago:
   push fails (offline)                        -> the commit stays local and goes out with the next run's push
   Cloudflare or network error                 -> exit non-zero with the message (launchd's log)
 """
-import json, re, subprocess, sys, urllib.request
+import json, math, re, statistics, subprocess, sys, urllib.request
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -141,6 +151,16 @@ TOTALS = ("requests", "cachedRequests", "bytes", "cachedBytes", "pageViews")
 # The origin response time quantiles stored per API template and day: the median, 90th, 95th and 99th percentile.
 ENDPOINT_QUANTILES = tuple(f"originResponseDurationMs{q}" for q in ("P50", "P90", "P95", "P99"))
 
+# Bitview's servers: this Mac's hourly log of which ones were serving, and each one's own request log, a file a day.
+HEALTH = Path.home() / "Library/Logs/fleet-health.log"
+LOGS = Path("/Volumes/External/bitview/logs")
+LOG_DAYS = 7  # how long the servers keep a day's file
+HOUR_LEAST = 30  # an hour's median counts toward its day's spread from this many answers
+# The page's data/endpoints.json: "now" is a typical one of the last WEEK days on record, a template is listed from LEAST answers on
+# such a day, and a change is told from APART times on. Our servers aren't all one model: with one or another serving, a template's
+# median moved by up to 1.4 times (12-20 and 12-21).
+WEEK, LEAST, APART = 7, 1000, 1.5
+
 
 def fetch(url, body=None, token=None):
     headers = {"User-Agent": "bitview-stats", "Content-Type": "application/json"}
@@ -233,6 +253,12 @@ def name(template):
     return "/" + "/".join(":" + s[1:-1] if s[0] == "{" else s for s in template)
 
 
+def template_of(api, segs):
+    """The published name of the most literal template of `api` ({length: [segments, ...]}) that takes a path's segments, or None."""
+    matches = [t for t in api.get(len(segs), ()) if all(a[0] == "{" or a == b for a, b in zip(t, segs))]
+    return name(max(matches, key=lambda t: [a[0] != "{" for a in t])) if matches else None
+
+
 class Routes:
     """Maps a request path to a public route template, so no looked-up value (address, txid, hash) is ever kept.
 
@@ -248,9 +274,12 @@ class Routes:
     def __init__(self, zone):
         spec = json.loads(fetch(f"{SITE}/openapi.json"))
         self.api = {}
-        for p in spec["paths"]:
+        self.about = {}  # template -> (its section of the API's documentation, its summary there)
+        for p, methods in spec["paths"].items():
             segs = p.strip("/").split("/")
             self.api.setdefault(len(segs), []).append(segs)
+            doc = next(iter(methods.values()))
+            self.about[name(segs)] = doc["tags"][0], doc["summary"]
         self.templates = [segs for group in self.api.values() for segs in group]
         self.api_roots = {segs[0] for group in self.api.values() for segs in group}
         locs = ElementTree.fromstring(fetch(f"{SITE}/sitemap.xml")).iter("{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
@@ -266,7 +295,7 @@ class Routes:
     def __call__(self, host, path):
         """(category, route) for one request to a public host."""
         segs = path.strip("/").split("/")
-        template = self.api_template(segs)
+        template = template_of(self.api, segs)
         if host.split(".")[0] == "mcp":
             category = "MCP"
         elif template:
@@ -278,12 +307,6 @@ class Routes:
         if segs[0] in self.public:
             return category, host + "/" + segs[0] + ("/…" if len(segs) > 1 else "/" if path.endswith("/") else "")
         return category, host + "/" + self.OTHER
-
-    def api_template(self, segs):
-        matches = [t for t in self.api.get(len(segs), ()) if all(a[0] == "{" or a == b for a, b in zip(t, segs))]
-        if not matches:
-            return None
-        return name(max(matches, key=lambda t: [a[0] != "{" for a in t]))
 
 
 def first_day(now, seconds):
@@ -459,7 +482,7 @@ def public_day(zone, route, where, hours):
 
 
 def origin_times(zone, where, by):
-    """{key: {"p50", "p95", "sampleInterval"}}: how long Bitview's servers took to answer, in ms, per `by` (date or
+    """{key: {"p50", "p95", "sampleInterval"}}: how long Cloudflare waited for Bitview's servers, in ms, per `by` (date or
     datetimeHour), from the sampled requests that went to them."""
     rows = zone.query(
         "o: %s(limit:%d, filter:{%s, originResponseDurationMs_gt:0}){count avg{sampleInterval} "
@@ -472,8 +495,8 @@ def origin_times(zone, where, by):
 
 
 def endpoint_times(zone, route, where):
-    """{template: [requests, p50, p90, p95, p99, sampleInterval]}: how long Bitview's servers took, in ms, on the sampled
-    requests matching `where` that went to them, per API template, all traffic together; a template none of them reached has no
+    """{template: [requests, p50, p90, p95, p99, sampleInterval]}: how long Cloudflare waited for Bitview's servers, in ms, on the
+    sampled requests matching `where` that went to them, per API template, all traffic together; a template none of them reached has no
     entry. A query over one day samples it more finely than one over many days (interval 1.2 against 11.7 on 12-19)."""
     out = {}
     for i in range(0, len(route.templates), ALIASES):
@@ -485,6 +508,166 @@ def endpoint_times(zone, route, where):
             for x in r[f"e{j}"]:
                 out[name(t)] = [x["count"], *(x["quantiles"][q] for q in ENDPOINT_QUANTILES), round(x["avg"]["sampleInterval"], 2)]
     return out
+
+
+def read_log():
+    """Runs on a server: this file with the one argument `log`, and {"api": the API's templates, "spans": [[from, to], ...]} in
+    epoch seconds on stdin. Prints {"hours": {hour: {template: {ns: answers}}}, "dropped": the lines the logger left out over its
+    cap}, the hours in UTC and each time at three digits. Only 2xx answers count: an error or a 304 is other work, and how many
+    come depends on the callers. Nothing else of a line is kept or sent."""
+    job = json.loads(sys.stdin.read())
+    api = {int(n): group for n, group in job["api"].items()}
+    template = lru_cache(200_000)(lambda path: template_of(api, path.strip("/").split("/")))
+    scales = ("ns", 1), ("µs", 1e3), ("ms", 1e6), ("s", 1e9)
+
+    @lru_cache(200_000)
+    def nanos(text):
+        unit, scale = next(u for u in scales if text.endswith(u[0]))
+        return float("%.3g" % (float(text[:-len(unit)]) * scale))
+
+    # The log is in the server's local time.
+    utc = lru_cache()(lambda hour: datetime.fromisoformat(hour + ":00").astimezone(timezone.utc).strftime("%H"))
+    spans = [[str(datetime.fromtimestamp(t)) for t in span] for span in job["spans"]]
+    hours, dropped = {}, 0
+    for log in sorted(LOGS.glob("????-??-??.txt")):
+        if not spans[0][0][:10] <= log.stem <= spans[-1][1][:10]:
+            continue
+        left = iter(spans)
+        start, end = next(left)
+        with log.open(encoding="utf8", errors="replace") as lines:
+            for line in lines:
+                while line >= end:
+                    start, end = next(left, ("~", "~"))
+                if line < start or line[-1] != "\n":
+                    continue
+                w = line.split()  # <date> <time> - <level> <status> <method> <uri> <latency>
+                if len(w) > 7 and w[6][0] == "/" and w[5].isupper() and w[4].isdigit():
+                    if w[4][0] == "2" and (t := template(w[6].partition("?")[0])):
+                        times = hours.setdefault(utc(line[:13]), {}).setdefault(t, {})
+                        ns = nanos(w[7])
+                        times[ns] = times.get(ns, 0) + 1
+                elif "lines dropped: over" in line:
+                    dropped += int(w[4])
+    print(json.dumps({"hours": hours, "dropped": dropped}))
+
+
+def served(day):
+    """{server: [[from, to], ...]} on a UTC day, in epoch seconds: the time between two health checks, at most two hours apart, that
+    both found it serving. Out of service, a server runs benchmarks and test builds into the same log."""
+    lo = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+    checks = []
+    for line in HEALTH.read_text().splitlines():
+        if m := re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d) health: (.*); prod ", line):
+            checks.append((datetime.fromisoformat(m[1]).timestamp(), {e.split()[0] for e in m[2].split(", ") if e.split()[1] == "serving"}))
+    out = {}
+    for (a, before), (b, after) in zip(checks, checks[1:]):
+        near, a, b = b - a <= 7200, max(a, lo), min(b, lo + 86400)
+        for server in sorted(before & after) if near and a < b else ():
+            spans = out.setdefault(server, [])
+            if spans and spans[-1][1] == a:
+                spans[-1][1] = b
+            else:
+                spans.append([a, b])
+    return out
+
+
+def ssh(server, command, stdin=""):
+    """What `command` prints on a server, or None with its error printed here: a server that's off is worked around."""
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", server, command], input=stdin, capture_output=True, text=True)
+    if r.returncode:
+        print(f"{server}: {(r.stderr.strip().splitlines() or [r.returncode])[-1]}", file=sys.stderr)
+        return None
+    return r.stdout
+
+
+def percentiles(counts, points):
+    """The nearest-rank percentiles `points` (ascending) of {ns: answers}, in ms."""
+    n, seen, out, ranked = sum(counts.values()), 0, [], iter(sorted(counts.items()))
+    for p in points:
+        while seen * 100 < n * p:
+            value, k = next(ranked)
+            seen += k
+        out.append(value / 1e6)
+    return out
+
+
+def spread(values):
+    """How far apart a day's hours usually lie: the 90th percentile of their `values` over the 10th; None under six hours."""
+    v, k = sorted(values), len(values) - 1
+    return round(v[round(k * 0.9)] / v[round(k * 0.1)], 2) if k >= 5 else None
+
+
+def server_day(api, day, stored):
+    """What `day` gets in data/endpoints/ from the logs of the servers that served it, all pooled, or {} when there's nothing to
+    add to what is `stored`: "work", {template: [answers, p50, p90, p95, p99, hours' spread of p50, of p90]} in ms; "dropped", the
+    lines their loggers left out; "missing", how many of them didn't answer."""
+    if stored.get("missing") == 0:
+        return {}
+    spans = served(day)
+    with ThreadPoolExecutor() as pool:
+        if "work" in stored and None in pool.map(lambda server: ssh(server, "true"), spans):
+            return {}
+        # The program goes first on stdin, behind its length, so there's no quoting and no file on the server.
+        source = subprocess.run(["git", "-C", str(REPO), "show", "HEAD:pull.py"], check=True, capture_output=True, text=True).stdout
+        run = "nice -n 19 /usr/bin/python3 -I -c 'import sys; exec(sys.stdin.read(int(sys.stdin.readline())))' log"
+        answers = list(pool.map(lambda s: ssh(s[0], run, f"{len(source)}\n{source}{json.dumps({'api': api, 'spans': s[1]})}"), spans.items()))
+    logs = [json.loads(a) for a in answers if a]
+    hours = {}  # template -> {hour: Counter}
+    for log in logs:
+        for hour, templates in log["hours"].items():
+            for t, times in templates.items():
+                hours.setdefault(t, {}).setdefault(hour, Counter()).update({float(ns): n for ns, n in times.items()})
+    work = {}
+    for t, by_hour in sorted(hours.items()):
+        whole = sum(by_hour.values(), Counter())
+        usual = [percentiles(c, (50, 90)) for c in by_hour.values() if sum(c.values()) >= HOUR_LEAST]
+        work[t] = [sum(whole.values()), *percentiles(whole, (50, 90, 95, 99)), spread([p50 for p50, _ in usual]), spread([p90 for _, p90 in usual])]
+    missing = len(answers) - len(logs)
+    total = lambda work: sum(row[0] for row in work.values())
+    if total(work) > total(stored.get("work", {})):
+        return {"work": work, "dropped": sum(log["dropped"] for log in logs), "missing": missing}
+    return {"missing": missing} if "work" in stored else {}
+
+
+def change(days, was, now):
+    """{"was": ms, "on": that day, "since": day} when a template's work clearly got faster or slower, else {}. `days` is {day: its
+    row}, `was` the day it starts on and `now` its typical row. The median and the slowest tenth have to move the same way, each by
+    more than its hours usually differ within a day, and by APART. `since` is the day that best parts the days nearer to `was` from
+    those nearer to `now`."""
+    start = days[was]
+    gains = [start[i] / now[i] for i in (1, 2)]
+    bars = [max(APART, start[i] or math.inf, now[i] or math.inf) for i in (5, 6)]
+    if not (all(g > b for g, b in zip(gains, bars)) or all(1 / g > b for g, b in zip(gains, bars))):
+        return {}
+    after = [d for d in days if d > was]
+    new = [abs(math.log(days[d][1] / now[1])) < abs(math.log(days[d][1] / start[1])) for d in after]
+    since = max(range(len(after)), key=lambda i: new[:i].count(False) + new[i:].count(True))
+    return {"was": start[1], "on": was, "since": after[since]}
+
+
+def write_endpoints(about):
+    """data/endpoints.json, all the page reads about single API templates, from the days in data/endpoints/: each one's work and wait
+    now, a typical day's median of the last WEEK on record, and how its work changed since its first day with LEAST answers. By
+    section of the API's documentation, the most asked first."""
+    days = {d: v for m in sorted((DATA / "endpoints").glob("*.json")) for d, v in json.loads(m.read_text()).items()}
+    work = {d: days[d]["work"] for d in sorted(days) if "work" in days[d]}
+    recent = list(work)[-WEEK:]
+    typical = lambda rows, i: statistics.median_low([r[i] for r in rows if r[i] is not None] or [None])
+    groups = {}
+    for t, (group, title) in about.items():
+        answers = statistics.median_low(work[d].get(t, [0])[0] for d in recent)
+        if answers < LEAST:
+            continue
+        rows = {d: w[t] for d, w in work.items() if t in w}
+        now = [typical([rows[d] for d in recent if d in rows], i) for i in range(7)]
+        first = next(d for d, r in rows.items() if r[0] >= LEAST)
+        waits = [w[t] for d in recent if t in (w := days[d].get("wait") or {})]
+        groups.setdefault(group, []).append((answers, {"path": t, "name": title, "work": now[1], "wait": typical(waits, 1), **change(rows, first, now)}))
+    asked = lambda rows: sum(n for n, _ in rows)
+    out = {"from": min(work), "days": [recent[0], recent[-1]], "least": LEAST, "apart": APART,
+           "groups": [{"name": g, "rows": [r for _, r in sorted(rows, key=lambda x: -x[0])]}
+                      for g, rows in sorted(groups.items(), key=lambda x: -asked(x[1]))]}
+    (DATA / "endpoints.json").write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
 def firewall(zone, start, end, public):
@@ -581,6 +764,7 @@ def write_inventory(inv):
 
 
 def month_path(month):
+    """A month's file: `month` is "2026-12", or "endpoints/2026-12" for its times per API template."""
     return DATA / f"{month}.json"
 
 
@@ -597,12 +781,12 @@ def save(month, days):
     tmp.replace(month_path(month))
 
 
-def merge(fresh):
-    """Merge {day: fields} into the stored days, one write per month. A day's "hours" merge hour by hour and field by
+def merge(fresh, folder=""):
+    """Merge {day: fields} into the stored days of data/ (or a `folder` of it), one write per month. A day's "hours" merge hour by hour and field by
     field, as their fields come from different queries; every other field is replaced whole."""
     by_month = {}
     for day, fields in fresh.items():
-        by_month.setdefault(day[:7], {})[day] = fields
+        by_month.setdefault(folder + day[:7], {})[day] = fields
     for month, fresh in by_month.items():
         days = load(month)
         for day, fields in fresh.items():
@@ -640,7 +824,7 @@ def main():
     window = lambda scope, name: first_day(now, datasets[scope][name]["notOlderThan"])
     # The first hour a query may still ask a dataset for, an hour inside its limit as the run takes time.
     since = lambda name: ceil_hour(now - timedelta(seconds=datasets["zone"][name]["notOlderThan"])) + timedelta(hours=1)
-    DATA.mkdir(exist_ok=True)
+    (DATA / "endpoints").mkdir(parents=True, exist_ok=True)
 
     write_inventory(inventory(datasets))
     route = Routes(zone)
@@ -658,17 +842,25 @@ def main():
             merge(by_day({k: h for k, h in public_hours(zone, where).items() if k < hour_key(stamp(end))}))
         elif load(str(day)[:7]).get(str(day), {}).get("hosts") != hosts:
             hours = public_hours(zone, where)
-            merge({str(day): public_day(zone, route, where, hours) | {"hours": {h: v for (_, h), v in hours.items()}, "hosts": hosts,
-                                                              "endpoints": None}})  # refilled below, for these hosts
+            merge({str(day): public_day(zone, route, where, hours) | {"hours": {h: v for (_, h), v in hours.items()}, "hosts": hosts}})
+            merge({str(day): {"wait": None}}, "endpoints/")  # refilled below, for these hosts
             print(f"{day}: public hosts", flush=True)
         day -= timedelta(days=1)
 
-    # Per-endpoint origin times, a final day once: each final day of the sampled window that has none, newest first.
+    # Times per API template, a final day once: Cloudflare's wait for each day of the sampled window that has none, newest first,
+    # then the servers' work for each day their logs hold.
+    stored = lambda d: load("endpoints/" + d[:7]).get(d, {})
     for n in range((last - oldest).days + 1):
         d = str(last - timedelta(days=n))
-        if load(d[:7]).get(d, {}).get("endpoints") is None:
-            merge({d: {"endpoints": endpoint_times(zone, route, f'date:"{d}", {public}')}})
-            print(f"{d}: endpoint times", flush=True)
+        if stored(d).get("wait") is None:
+            merge({d: {"wait": endpoint_times(zone, route, f'date:"{d}", {public}')}}, "endpoints/")
+            print(f"{d}: endpoint waits", flush=True)
+    for n in range(LOG_DAYS):
+        day = last - timedelta(days=n)
+        if found := server_day(route.api, day, stored(str(day))):
+            merge({str(day): found}, "endpoints/")
+            print(f"{day}: endpoint work, {found['missing']} servers missing", flush=True)
+    write_endpoints(route.about)
 
     # The daily rollups: ZONE_ONLY for every day, and everything for the days that don't count the public hosts alone.
     rollups = totals(zone, window("zone", DAILY), last)
@@ -702,4 +894,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    read_log() if sys.argv[1:] == ["log"] else main()

@@ -8,16 +8,16 @@ const get = (name) => fetch(new URL(name, BASE)).then((r) => {
   return r.json();
 });
 
-/** Every stored day, with their hours flattened, plus now.json and inventory.json. */
+/** Every stored day, with their hours flattened, plus now.json, inventory.json and endpoints.json. */
 export async function load() {
-  const [index, now, inv] = await Promise.all([get('index.json'), get('now.json'), get('inventory.json')]);
+  const [index, now, inv, endpoints] = await Promise.all(['index', 'now', 'inventory', 'endpoints'].map((f) => get(`${f}.json`)));
   const files = await Promise.all(index.months.map((m) => get(`${m}.json`)));
   const days = files.flatMap((f) => Object.entries(f).map(([date, d]) => ({ date, ...d }))).sort((a, b) => a.date.localeCompare(b.date));
   const hours = days.flatMap((d) => Object.entries(d.hours ?? {}).map(([h, r]) => ({ t: Date.parse(`${d.date}T${h}:00:00Z`), ...r })));
   const through = Date.parse(now.through);
   // The last day pull.py finished: today is still filling in.
   const full = days.filter((d) => d.date < now.through.slice(0, 10) && d.requests);
-  return { now, inv, days, hours: hours.filter((h) => h.t <= through), full, marks: marks(inv) };
+  return { now, inv, endpoints, days, hours: hours.filter((h) => h.t <= through), full, marks: marks(inv) };
 }
 
 /** Each field's place: published, grouped, withheld (named, with a reason) or unread. */

@@ -10,7 +10,8 @@ from the API's own list of datasets and fields each day, and what this repositor
 
 The operators could query the fields marked *not published*. Nothing of ours does: the one script,
 [`pull.py`](pull.py), reads only the datasets named under the table every hour, plus the zone's name, its DNS host
-names and the status of the tunnels that carry its requests.
+names and the status of the tunnels that carry its requests. Once a day it also reads how long each answer took from
+our servers' own logs, described [below](#server-logs).
 
 <!-- inventory: written by pull.py -->
 | What Cloudflare records | Here | How or why | Cloudflare keeps it | Fields |
@@ -60,6 +61,13 @@ files that the server deletes after seven days. The last 1,000 lines are public,
 server logs only its start. Bitview's
 [privacy page](https://bitview.space/privacy/) says the same.
 
+From these logs `pull.py` publishes one thing: how long our servers worked on each kind of API request, as totals per
+API template and day. The lines are counted on the servers themselves: each path is matched to its template there, and
+only counts per template, hour and time taken leave the server. No path, query or address does, and nothing published
+is split by server. Counted are answers with a 2xx status; errors and 304s ("nothing changed since you last asked")
+are left out, being other work, and so are the lines the logger drops when more come in a second than it takes, 1 to 3%
+of them on a busy day.
+
 ## What these numbers are
 
 **Source.** Cloudflare's own counts of the requests it answered for Bitview's public hosts, the ones its home page
@@ -80,26 +88,38 @@ turned off and deleted that day.
   them (on 2026-11-28 the two counts were 550,307 and 549,981).
 - **Bandwidth** (`bytes`): bytes sent to clients; `cachedRequests` and `cachedBytes` are the part served from cache,
   a cache hit, as Cloudflare's daily totals count it.
-- **Origin times** (`origin`): how long Bitview's servers took to answer the requests Cloudflare passed on, as the
-  median (`p50`) and 95th percentile (`p95`) in milliseconds.
-- **Endpoint times** (`endpoints`): how long Bitview's servers took on the requests Cloudflare passed on, in milliseconds,
-  for each API template and each full day, all traffic together: `[requests, p50, p90, p95, p99, sampleInterval]`, the
-  count, the median and the 90th, 95th and 99th percentile, and Cloudflare's sample rate for that template that day.
-  It is the time Cloudflare waits for the origin, the tunnel plus the server, never a visitor's whole wait. A template
-  counts only the paths that match it exactly: no empty or trailing segment, and nothing a more specific template
-  takes, so `/api/tx/:txid` leaves out `/api/tx/…/status` (a plain `/api/tx/%` match would count the two together).
-  Only the template is stored, never a path; a template none of whose requests reached the servers on a day has no entry for it.
+- **Origin times** (`origin`): how long Cloudflare waited for Bitview's servers on the requests it passed on, the trip there
+  and back included, as the median (`p50`) and 95th percentile (`p95`) in milliseconds.
+- **Endpoint waits** (`wait`, in `data/endpoints/`): how long Cloudflare waited for Bitview's servers on the requests it passed
+  on, in milliseconds, for each API template and each full day, all traffic together:
+  `[requests, p50, p90, p95, p99, sampleInterval]`, the count, the median and the 90th, 95th and 99th percentile, and
+  Cloudflare's sample rate for that template that day. It is the trip to the server and back plus the server's work, never a
+  visitor's whole wait. A template counts only the paths that match it exactly: no empty or trailing segment, and nothing a more
+  specific template takes, so `/api/tx/:txid` leaves out `/api/tx/…/status` (a plain `/api/tx/%` match would count the two
+  together). Only the template is stored, never a path; a template none of whose requests reached the servers on a day has no
+  entry for it.
+- **Endpoint work** (`work`, in `data/endpoints/`): how long our servers themselves worked on an answer, from their
+  [own logs](#server-logs), in milliseconds, for each API template and each full UTC day, all servers together:
+  `[answers, p50, p90, p95, p99, spread of p50, spread of p90]`. A spread is how far apart that day's hours usually lay: the
+  90th percentile of the hours' values over the 10th, `null` with fewer than six hours of 30 answers. `dropped` is how many lines
+  the loggers left out that day, `missing` how many servers didn't answer when they were read: a day with some missing is read
+  again once they're back.
+- **The page's endpoint times** (`data/endpoints.json`): for each template answered at least 1,000 times on a typical day, its
+  median work and wait on a typical one of the last seven days on record, and, only when it clearly got faster or slower,
+  its median on its first day (`was`, `on`) and the day it changed (`since`). Clearly: the median and the 90th percentile both
+  moved the same way, by at least 1.5 times and by more than their spread on either side.
 - **Firewall events** (`firewall`, `firewallActions`, `firewallSources`, `firewallRules`): requests a Cloudflare
   security feature acted on, per hour, and per day by action, by feature and by rule name.
 
-**Layout.** `data/YYYY-MM.json` holds one line per day; a day's `hours` holds its hours, keyed `00` to `23`, and its `endpoints` the
-times of each API template.
+**Layout.** `data/YYYY-MM.json` holds one line per day; a day's `hours` holds its hours, keyed `00` to `23`.
+`data/endpoints/YYYY-MM.json` holds each day's times per API template, `wait` and `work`, and `data/endpoints.json` what the page
+shows of them.
 `data/now.json` says when the last pull ran, its last complete hour, the public hosts it counts (`hosts`), and the
 status of each tunnel carrying requests to Bitview, by the hosts its ingress serves, with `public` true when Bitview's
 home page names one of them. Only public tunnels count toward the page's check; the others serve development hosts.
 
 **Exact or estimated.** Each breakdown is stored as `{"counts": {...}, "sampleInterval": N}`, and each day, hour,
-origin time and endpoint time counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts
+origin time and endpoint wait counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts
 apart, so those are estimates: Cloudflare keeps one request in N on busy days and scales its counts up; N is the
 estimate over the requests it kept. Unique IPs, IP classes and every field of a day without `hosts` come from
 Cloudflare's daily rollups, which count every request of the whole zone: N is 1.
@@ -113,5 +133,5 @@ lookups private.
 **How far back.** On Bitview's plan Cloudflare keeps a year of daily totals for the whole zone and a month of
 sampled data. The pull started on 2026-11-17 and keeps every day and hour from then on, so the history starts that far
 before it and only grows. Days count the public hosts alone from 2026-10-31, the first day of the sampled month when
-that began. Endpoint times start on the oldest full day of the sampled month when they were first pulled
-(2026-11-21), and each full day joins once it is over. A day or hour missing from the data is missing, never zero.
+that began. Endpoint waits start on the oldest full day of the sampled month when they were first pulled
+(2026-11-21), endpoint work on 2026-12-20, the oldest full day the servers' logs held, and each full day joins once it is over. A day or hour missing from the data is missing, never zero.

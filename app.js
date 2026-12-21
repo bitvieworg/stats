@@ -22,6 +22,9 @@ function bytes(/** @type {number} */ n) {
 const dayOf = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format;
 /** "Oct 31", kept on one line. */
 const day = (/** @type {string | number} */ t) => dayOf(new Date(t)).replace(' ', ' ');
+const dayYear = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format;
+/** A day, with its year when that isn't the year of the `last` day shown. */
+const when = (/** @type {string} */ date, /** @type {string} */ last) => (date.slice(0, 4) === last.slice(0, 4) ? day(date) : dayYear(new Date(date)));
 const clock = (/** @type {string} */ iso) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }).format(new Date(iso));
 const monthName = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format;
 const MONTH = new Intl.DateTimeFormat('en', { month: 'short', timeZone: 'UTC' }).format;
@@ -273,7 +276,6 @@ const answeredShare = (/** @type {number} */ x, t) => {
   const r = rounded(x, t);
   return `${((1 - r.x) * 100).toFixed(r.decimals)}%`;
 };
-const dayYear = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format;
 const byKind = (t) => Object.values(t.by).sort((a, b) => b.n - a.n);
 const isBad = (s) => !s.today && s.t?.rate > BAD;
 /** "380 of 114,665,731" when exact; "about 380 of 115 million" when Cloudflare sampled some of it. */
@@ -295,11 +297,11 @@ function badDays(slots) {
 
 /** Uptime: the share of requests answered in the 30 days and the year, a mark a day, and how many days were bad. */
 function uptime(d) {
-  const slots = uptimeDays(d), last = slots.at(-2).date, thisYear = slots.at(-1).date.slice(0, 4);
+  const slots = uptimeDays(d), last = slots.at(-2).date, today = slots.at(-1).date;
   // Days without a record are left out of both, never counted as fine.
   const month = tally(slots.slice(-31, -1).filter((s) => s.t).flatMap((s) => s.parts));
   const year = tally(slots.slice(0, -1).filter((s) => s.t).flatMap((s) => s.parts));
-  const bad = badDays(slots), when = (/** @type {string} */ date) => (date.startsWith(thisYear) ? day(date) : dayYear(new Date(date)));
+  const bad = badDays(slots);
   // Before the change day the counts are the whole zone's, development sites included: they can't be told apart now.
   const change = changeDay(d.days), mixed = change > slots[0].date;
   // A bad day rises above the square the bigger its failed share: a log scale from the bad-day line (0.1%) to every request.
@@ -326,7 +328,7 @@ function uptime(d) {
   };
   const [a, b] = bad.run ?? [-1, -1];
   // A run cut by the year's first day began earlier, so it isn't counted.
-  if (b > a) note([a, b], a === 0 ? `bad to ${when(slots[b].date)}` : `${b - a + 1} days in a row`);
+  if (b > a) note([a, b], a === 0 ? `bad to ${when(slots[b].date, today)}` : `${b - a + 1} days in a row`);
   const worst = slots.slice(b + 1).filter(isBad).reduce((w, s) => (!w || s.t.rate > w.t.rate ? s : w), null);
   if (worst) note([slots.indexOf(worst), slots.indexOf(worst)], `${failedShare(worst.t.rate, worst.t)} failed`);
   const months = Map.groupBy(slots.map((s, i) => ({ ...s, i })), (s) => s.date.slice(0, 7));
@@ -343,7 +345,7 @@ function uptime(d) {
     return `<span class="yr">${yearStarts ? m.slice(0, 4) : ''}</span><span class="mo">${MONTH(new Date(`${m}-15`))}</span>${cells}<span class="m${x > BAD ? ' hi' : ''}">${t ? (t.failed ? share(x) : '0') : ''}</span>`;
   }).join('');
   const badLine = !bad.n ? 'No bad day in the past year'
-    : `${bad.n} bad day${bad.n > 1 ? 's' : ''} in the past year${mixed && slots[bad.last].date < change ? `, all before ${when(change)}, while development sites were counted too` : `; none since ${when(slots[bad.last].date)}`}`;
+    : `${bad.n} bad day${bad.n > 1 ? 's' : ''} in the past year${mixed && slots[bad.last].date < change ? `, all before ${when(change, today)}, while development sites were counted too` : `; none since ${when(slots[bad.last].date, today)}`}`;
   const html = `<div class="uphead"><h2>${glue(`${answeredShare(month.rate, month)} of requests answered in the last 30 days`)}</h2>`
     + `<p class="sub">${capital(failedOf(month))} requests failed in the 30 full days to ${day(last)}, counted from real traffic, not test checks.</p></div>`
     + `<figure class="upfig"><h3>${glue(`The past year: ${answeredShare(year.rate, year)} answered`)}</h3>`
@@ -352,7 +354,7 @@ function uptime(d) {
     + `<p class="upkey"><span class="touch">Tap or drag across the marks to read a day.</span><span class="mouse">Hover the marks or use the arrow keys to read a day.</span></p>`
     + `<p class="upkey"><span class="g">A normal day</span><span class="t">Today</span><span>A bad day, over 1 in 1,000 failed:${[0.001, 0.01, 0.1].map((x) => `<i class="h" style="--h:${height(x)}">${+(x * 100).toFixed(1)}%</i>`).join('')}</span></p></figure>`
     + `<h3 class="upbad">${glue(badLine)}</h3>`
-    + `<p class="close uphow">How it's counted: every request Cloudflare recorded for the public sites${mixed ? ` (before ${when(change)}, for our development sites too)` : ''}, where an answer in the 500s is a failure and a visitor who left before it isn't. If Cloudflare itself fails, requests may never be recorded.</p>`;
+    + `<p class="close uphow">How it's counted: every request Cloudflare recorded for the public sites${mixed ? ` (before ${when(change, today)}, for our development sites too)` : ''}, where an answer in the 500s is a failure and a visitor who left before it isn't. If Cloudflare itself fails, requests may never be recorded.</p>`;
   return { html, slots };
 }
 
@@ -418,8 +420,43 @@ function readDays(slots, through) {
 function speed(d, s, from, title) {
   const cols = weeks(weekly(d.full, (x) => x.origin?.p50, from)), p95 = weekly(d.full, (x) => x.origin?.p95, from);
   cols.forEach((w, i) => { w.over = p95[i].v; });
-  return `<div><h2>${glue(`Half the answers in under ${Math.round(s.up.p50)} ms`)}</h2><p class="sub">How long Bitview's servers took on the requests Cloudflare passed on, in the last 24 hours; 95% in under ${Math.round(s.up.p95)} ms. Below, a typical day of each week since they were first counted. The checks behind “${title}” open from the top of the page.</p></div>`
+  return `<div><h2>${glue(`Half the answers in under ${Math.round(s.up.p50)} ms`)}</h2><p class="sub">How long Cloudflare waited for Bitview's servers on the requests it passed on, the trip there and back included, in the last 24 hours; 95% in under ${Math.round(s.up.p95)} ms. Below, a typical day of each week since they were first counted. The checks behind “${title}” open from the top of the page.</p></div>`
     + columns({ cols, unit: 10, c: 'var(--ink)', per: [4, 3], top: (v) => `${Math.round(v)} ms`, say: `${unit('10 ms. Filled, half the answers took less; with the outlined ones, 95% did.')}${change(from)}` });
+}
+
+/** Milliseconds at two digits: "162", "2.5", "0.016". */
+const ms = (/** @type {number} */ v) => `${v < 10 ? v.toPrecision(2) : whole(Math.round(v))} ms`;
+/** A path that may break before its slashes. */
+const path = (/** @type {string} */ p) => p.replace(/(?!^)\//g, '<wbr>/');
+
+/** The ruler: every kind of request on one line of milliseconds, our servers' work and what Cloudflare waited, joined by the trip
+ * between the two. One scale of whole tens for all, so the same distance is the same number of times faster everywhere. Only the work
+ * can be called faster or slower, by pull.py's rule (`change`): the wait moves with where in the world people ask from. */
+function ruler(f) {
+  const rows = f.groups.flatMap((g) => g.rows), log = rows.flatMap((r) => [r.work, r.wait, r.was]).filter(Boolean).map(Math.log10);
+  const lo = Math.floor(Math.min(...log)), tens = Math.ceil(Math.max(...log)) - lo;
+  const x = (v) => `${(((Math.log10(v) - lo) / tens) * 100).toFixed(2)}%`;
+  const [first, last] = f.days, from = dayYear(new Date(f.from));
+  const moved = rows.filter((r) => r.was), faster = moved.filter((r) => r.was > r.work).length, slower = moved.length - faster;
+  const news = moved.length ? `${[faster && `${faster} got clearly faster`, slower && `${slower} ${faster ? '' : 'got clearly '}slower`].filter(Boolean).join(', ')} since ${from}` : `No clear change yet: counted since ${from}`;
+  const row = (r) => {
+    const slow = r.was < r.work, times = (slow ? r.work / r.was : r.was / r.work).toFixed(1);
+    // The work's figure stands on its mark's left, away from the wait's; past the first day's mark, on its right, where the phone has
+    // room for it from 20 times apart.
+    const right = slow && !(r.wait / r.work < 20);
+    return `<li><p><b>${r.name}</b> <span>${path(r.path)}</span></p>`
+      + (r.was ? `<p class="moved"><i class="was"></i>${ms(r.was)} on ${when(r.on, last)}; changed ${when(r.since, last)}, now <b>${times}× ${slow ? 'slower' : 'faster'}</b></p>` : '')
+      + `<div style="--work:${x(r.work)}${r.was ? `;--was:${x(r.was)}` : ''}${r.wait ? `;--wait:${x(r.wait)}` : ''}">${r.wait ? '<i class="trip"></i>' : ''}${r.was ? '<i class="was"></i>' : ''}<i class="work"></i><b${right ? ' class="right"' : ''}><span class="sr">Our work: </span>${ms(r.work)}</b>`
+      + `${r.wait ? `<i class="wait"></i><span><span class="sr">With the trip: </span>${ms(r.wait)}</span>` : ''}</div></li>`;
+  };
+  const scale = `<div class="scale" aria-hidden="true">${Array.from({ length: tens + 1 }, (_, i) => `<span style="left:${(i / tens) * 100}%">${whole(10 ** (lo + i))}${i ? '' : ' ms'}</span>`).join('')}</div>`;
+  return `<h2>${glue(`${rows.filter((r) => r.work < 1).length} of ${rows.length} kinds of answer take our servers under 1 ms`)}</h2>`
+    + `<h3>${news}</h3><div class="duo"><p class="sub">Each row is one thing an app can ask Bitview for, and how long a typical answer took ${first === last ? `on ${dayYear(new Date(last))}` : `from ${when(first, last)} to ${dayYear(new Date(last))}`}: half took less, half more. The most asked groups come first, and in each the most asked rows. Further left is faster, 10× from one grey line to the next.</p>`
+    + `<div><p class="unit"><i></i><span>Our servers' own work on the answer</span></p>`
+    + `<p class="unit wait"><i></i><span>The same with the trip between our servers and Cloudflare, the network visitors reach first. The line is that trip, longer for visitors far from us; their own way to Cloudflare comes on top.</span></p>`
+    + (moved.length ? `<p class="unit was"><i></i><span>Our work on the first day we counted it, where it has clearly changed since</span></p>` : '')
+    + `</div></div><div class="ruler num" style="--tens:${tens};--one:${x(1)}">${f.groups.map((g) => `<h3>${g.name}</h3>${scale}<ol>${g.rows.map(row).join('')}</ol>`).join('')}</div>`
+    + `<p class="note">Clearly faster or slower means at least ${f.apart} times, by more than a day's normal ups and downs, for typical answers and for the slowest one in ten alike. Listed is what's asked at least ${whole(f.least)} times a day; <a href="https://github.com/bitvieworg/stats/tree/main/data/endpoints">the rest, and every day,</a> are in the data.</p>`;
 }
 
 /** Every other breakdown, compact: a heading and one wrapped line of its biggest shares. */
@@ -466,15 +503,18 @@ try {
   $('uptime').innerHTML = up.html;
   readDays(up.slots, d.now.through);
   $('up').innerHTML = speed(d, s, from, checked.title);
+  $('speed').innerHTML = ruler(d.endpoints);
   $('rest').innerHTML = rest(s);
   $('how').innerHTML = how(d);
-  $('foot').innerHTML = `Counts from Cloudflare for bitview.space, mcp.bitview.space and stats.bitview.space, pulled every hour, last at ${clock(d.now.pulled)} UTC. Data, script and every field: <a href="https://github.com/bitcoinresearchkit/stats">github.com/bitcoinresearchkit/stats</a>.`;
+  $('foot').innerHTML = `Counts from Cloudflare for bitview.space, mcp.bitview.space and stats.bitview.space, pulled every hour, last at ${clock(d.now.pulled)} UTC; our servers' own times from their request logs, once a day. Data, script and every field: <a href="https://github.com/bitvieworg/stats">github.com/bitvieworg/stats</a>.`;
   // The fonts swap in before anything shows, so nothing moves after it does.
   await document.fonts.ready;
 } catch (e) {
   $('status').hidden = true;
-  $('hero').innerHTML = `<h1>The counts didn't load</h1><p class="close">${e instanceof Error ? e.message : String(e)}. Reload to try again; the data is also at <a href="https://github.com/bitcoinresearchkit/stats">github.com/bitcoinresearchkit/stats</a>.</p>`;
+  $('hero').innerHTML = `<h1>The counts didn't load</h1><p class="close">${e instanceof Error ? e.message : String(e)}. Reload to try again; the data is also at <a href="https://github.com/bitvieworg/stats">github.com/bitvieworg/stats</a>.</p>`;
   throw e;
 } finally {
   document.documentElement.classList.remove('loading');
 }
+// The browser looked for a link's section before the page was filled, so it's looked for again.
+document.getElementById(location.hash.slice(1))?.scrollIntoView();
