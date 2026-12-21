@@ -25,6 +25,8 @@ Per UTC day D, "final" meaning D ended over an hour ago:
   D not final                                 -> its complete hours pulled for the public hosts, rewritten each run
   D inside the daily window (~1 year)         -> ZONE_ONLY rewritten each run; a day without "hosts" also gets its totals
                                                  and their breakdowns (MAPS) from there, for the whole zone
+  D final, inside the sampled window, no "endpoints"                  -> its origin times per API template pulled once (a new day,
+                                                    a day from before they were, or one just pulled whole), newest first
   D inside the firewall window (~30 days)     -> firewall events per hour, and by action, feature and rule, rewritten
                                                  each run for the public hosts, 0 when none
   D older than Cloudflare keeps               -> kept as stored, never touched
@@ -61,8 +63,9 @@ POLICY = (
     ("Status code", "published", "Counts per code, per day and per hour.", {"edgeResponseStatus"}),
     ("Firewall event", "published", "Counts per hour, and per day by action, by security feature and by rule name.",
      {"action", "source", "description"}),
-    ("Origin response time", "published", "The median and the 95th percentile, per day and per hour.",
-     {"originResponseDurationMs", "originResponseDurationMsP50", "originResponseDurationMsP95"}),
+    ("Origin response time", "published", "The median and the 95th percentile, per day and per hour; per API template and "
+     "day, also the 90th and 99th percentile.",
+     {"originResponseDurationMs", "originResponseDurationMsP50", "originResponseDurationMsP90", "originResponseDurationMsP95", "originResponseDurationMsP99"}),
     ("Browser", "published", "Daily counts per browser family, without version.", {"uaBrowserFamily", "userAgentBrowser"}),
     ("Operating system", "published", "Daily counts per system, without version.", {"userAgentOS"}),
     ("Device type", "published", "Daily counts: desktop, mobile, tablet.", {"clientDeviceType", "deviceType"}),
@@ -135,6 +138,8 @@ DIMENSIONS = {
     "colos": ("coloCode", ""),
 }
 TOTALS = ("requests", "cachedRequests", "bytes", "cachedBytes", "pageViews")
+# The origin response time quantiles stored per API template and day: the median, 90th, 95th and 99th percentile.
+ENDPOINT_QUANTILES = tuple(f"originResponseDurationMs{q}" for q in ("P50", "P90", "P95", "P99"))
 
 
 def fetch(url, body=None, token=None):
@@ -223,6 +228,11 @@ def breakdown(rows):
     return {"counts": counts, "sampleInterval": sample_interval(sum(counts.values()), kept)}
 
 
+def name(template):
+    """A template as published: /api/tx/:txid."""
+    return "/" + "/".join(":" + s[1:-1] if s[0] == "{" else s for s in template)
+
+
 class Routes:
     """Maps a request path to a public route template, so no looked-up value (address, txid, hash) is ever kept.
 
@@ -273,8 +283,7 @@ class Routes:
         matches = [t for t in self.api.get(len(segs), ()) if all(a[0] == "{" or a == b for a, b in zip(t, segs))]
         if not matches:
             return None
-        best = max(matches, key=lambda t: [a[0] != "{" for a in t])
-        return "/" + "/".join(":" + a[1:-1] if a[0] == "{" else a for a in best)
+        return name(max(matches, key=lambda t: [a[0] != "{" for a in t]))
 
 
 def first_day(now, seconds):
@@ -338,24 +347,31 @@ def path_filter(conditions, glue):
     return glue + ":[" + ",".join("{clientRequestPath_%s:%s}" % (op, json.dumps(pattern)) for op, pattern in conditions) + "]"
 
 
+def pattern(t):
+    """A template as a LIKE pattern: each parameter is a %."""
+    return "/" + "/".join("%" if s[0] == "{" else s for s in t)
+
+
+def selector(t, templates):
+    """The conditions selecting the regular paths Routes maps to template `t` of `templates`: a path of its shape (no empty
+    or trailing segment, no more segments than it) that no more literal template of that shape takes, by LIKE patterns,
+    or a literal template's own path. LIKE's % crosses slashes, hence the slash count: /api/tx/% doesn't take
+    /api/tx/a/status."""
+    if not any(s[0] == "{" for s in t):
+        return [("in", [pattern(t)])]
+    if any(c in s for s in t for c in "%_" if s[0] != "{"):
+        sys.exit(f"{pattern(t)}: a LIKE wildcard in a literal segment")
+    key = lambda t: [s[0] != "{" for s in t]
+    shadows = [u for u in templates if u != t and len(u) == len(t) and key(u) > key(t)
+               and all(a[0] == "{" or b[0] == "{" or a == b for a, b in zip(t, u))]
+    return [("like", pattern(t)), ("notlike", "/%" * (len(t) + 1)), ("notlike", "%//%"), ("notlike", "%/")] \
+        + [("notlike", pattern(u)) for u in shadows]
+
+
 def lookups(templates):
-    """{template: conditions}: how to select, with LIKE patterns, exactly the paths Routes maps to each template of
-    `templates` that has a parameter: a path of the template's shape (no empty or trailing segment, no more segments
-    than it) that no more literal template of that shape takes. Those templates hold the lookups, so a day has millions
-    of distinct paths under them. LIKE's % crosses slashes, hence the slash count."""
-    out = {}
-    for t in templates:
-        if not any(s[0] == "{" for s in t):
-            continue
-        pattern = lambda t: "/" + "/".join("%" if s[0] == "{" else s for s in t)
-        if any(c in s for s in t for c in "%_" if s[0] != "{"):
-            sys.exit(f"{pattern(t)}: a LIKE wildcard in a literal segment")
-        key = lambda t: [s[0] != "{" for s in t]
-        shadows = [u for u in templates if u != t and len(u) == len(t) and key(u) > key(t)
-                   and all(a[0] == "{" or b[0] == "{" or a == b for a, b in zip(t, u))]
-        out[tuple(t)] = [("like", pattern(t)), ("notlike", "/%" * (len(t) + 1)), ("notlike", "%//%"), ("notlike", "%/")] \
-            + [("notlike", pattern(u)) for u in shadows]
-    return out
+    """{template: conditions} for each template of `templates` that has a parameter. Those hold the lookups, so a day has
+    millions of distinct paths under them."""
+    return {tuple(t): selector(t, templates) for t in templates if any(s[0] == "{" for s in t)}
 
 
 def routes(zone, route, where):
@@ -453,6 +469,22 @@ def origin_times(zone, where, by):
         sys.exit(f"Cloudflare: origin times fill a whole page ({where})")
     return {r["dimensions"][by]: {"p50": r["quantiles"]["originResponseDurationMsP50"], "p95": r["quantiles"]["originResponseDurationMsP95"],
                                   "sampleInterval": round(r["avg"]["sampleInterval"], 2)} for r in rows}
+
+
+def endpoint_times(zone, route, where):
+    """{template: [requests, p50, p90, p95, p99, sampleInterval]}: how long Bitview's servers took, in ms, on the sampled
+    requests matching `where` that went to them, per API template, all traffic together; a template none of them reached has no
+    entry. A query over one day samples it more finely than one over many days (interval 1.2 against 11.7 on 12-19)."""
+    out = {}
+    for i in range(0, len(route.templates), ALIASES):
+        chunk = route.templates[i:i + ALIASES]
+        r = zone.query(" ".join(
+            "e%d: %s(limit:1, filter:{%s, originResponseDurationMs_gt:0, %s}){count avg{sampleInterval} quantiles{%s}}"
+            % (j, SAMPLED, where, path_filter(selector(t, route.templates), "AND"), " ".join(ENDPOINT_QUANTILES)) for j, t in enumerate(chunk)))
+        for j, t in enumerate(chunk):
+            for x in r[f"e{j}"]:
+                out[name(t)] = [x["count"], *(x["quantiles"][q] for q in ENDPOINT_QUANTILES), round(x["avg"]["sampleInterval"], 2)]
+    return out
 
 
 def firewall(zone, start, end, public):
@@ -626,9 +658,17 @@ def main():
             merge(by_day({k: h for k, h in public_hours(zone, where).items() if k < hour_key(stamp(end))}))
         elif load(str(day)[:7]).get(str(day), {}).get("hosts") != hosts:
             hours = public_hours(zone, where)
-            merge({str(day): public_day(zone, route, where, hours) | {"hours": {h: v for (_, h), v in hours.items()}, "hosts": hosts}})
+            merge({str(day): public_day(zone, route, where, hours) | {"hours": {h: v for (_, h), v in hours.items()}, "hosts": hosts,
+                                                              "endpoints": None}})  # refilled below, for these hosts
             print(f"{day}: public hosts", flush=True)
         day -= timedelta(days=1)
+
+    # Per-endpoint origin times, a final day once: each final day of the sampled window that has none, newest first.
+    for n in range((last - oldest).days + 1):
+        d = str(last - timedelta(days=n))
+        if load(d[:7]).get(d, {}).get("endpoints") is None:
+            merge({d: {"endpoints": endpoint_times(zone, route, f'date:"{d}", {public}')}})
+            print(f"{d}: endpoint times", flush=True)
 
     # The daily rollups: ZONE_ONLY for every day, and everything for the days that don't count the public hosts alone.
     rollups = totals(zone, window("zone", DAILY), last)

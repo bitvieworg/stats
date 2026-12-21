@@ -19,7 +19,7 @@ names and the status of the tunnels that carry its requests.
 | Country | published | Daily counts per country. | up to 1 year | `clientCountryName`, `countryName` |
 | Status code | published | Counts per code, per day and per hour. | up to 1 year | `edgeResponseStatus` |
 | Firewall event | published | Counts per hour, and per day by action, by security feature and by rule name. | up to 1 month | `action`, `description`, `source` |
-| Origin response time | published | The median and the 95th percentile, per day and per hour. | up to 1 month | `originResponseDurationMs`, `originResponseDurationMsP50`, `originResponseDurationMsP95` |
+| Origin response time | published | The median and the 95th percentile, per day and per hour; per API template and day, also the 90th and 99th percentile. | up to 1 month | `originResponseDurationMs`, `originResponseDurationMsP50`, `originResponseDurationMsP90`, `originResponseDurationMsP95`, `originResponseDurationMsP99` |
 | Browser | published | Daily counts per browser family, without version. | up to 1 year | `uaBrowserFamily`, `userAgentBrowser` |
 | Operating system | published | Daily counts per system, without version. | up to 6 months | `userAgentOS` |
 | Device type | published | Daily counts: desktop, mobile, tablet. | up to 6 months | `clientDeviceType`, `deviceType` |
@@ -43,7 +43,7 @@ names and the status of the tunnels that carry its requests.
 | Page address in Web Analytics | not published | The full address of a page someone viewed, which holds what they looked up. Web Analytics was deleted on 2026-11-17; its records could still be read right after, and Cloudflare doesn't document whether deleting drops them. | up to 6 months | `cumulativeLayoutShiftPath`, `firstInputDelayPath`, `interactionToNextPaintPath`, `largestContentfulPaintObjectPath`, `largestContentfulPaintPath`, `pageUrl`, `url`, `urlParams`, `urlPath` |
 | Request and session ids | not published | Tie a record to one request or one visitor. | up to 1 month | `apiGatewayMatchedSessionIdentifier`, `messageId`, `originatorRayName`, `rayName`, `sessionId`, `sessionIdHash` |
 | Minutes | not published | Hours at most: on a quiet minute, a breakdown can single out one visit. | up to 1 year | `datetimeFifteenMinutes`, `datetimeFiveMinutes`, `datetimeHalfOfHour`, `datetimeMinute` |
-| Everything else | not published | Not read: browser and system versions, security rules and their matches, performance timings, and fields of other Cloudflare features. | up to 1 year | 658 more, in `data/inventory.json` |
+| Everything else | not published | Not read: browser and system versions, security rules and their matches, performance timings, and fields of other Cloudflare features. | up to 1 year | 656 more, in `data/inventory.json` |
 
 Cloudflare offers this account 274 datasets. The table covers the 53 that record Bitview's visitors: bitview.space's own, and Web Analytics. The other 221 belong to Cloudflare's other products on the account. `pull.py` reads `firewallEventsAdaptive` (1 month), `httpRequests1dGroups` (1 year), `httpRequestsAdaptiveGroups` (1 month).
 <!-- end of inventory -->
@@ -82,16 +82,24 @@ turned off and deleted that day.
   a cache hit, as Cloudflare's daily totals count it.
 - **Origin times** (`origin`): how long Bitview's servers took to answer the requests Cloudflare passed on, as the
   median (`p50`) and 95th percentile (`p95`) in milliseconds.
+- **Endpoint times** (`endpoints`): how long Bitview's servers took on the requests Cloudflare passed on, in milliseconds,
+  for each API template and each full day, all traffic together: `[requests, p50, p90, p95, p99, sampleInterval]`, the
+  count, the median and the 90th, 95th and 99th percentile, and Cloudflare's sample rate for that template that day.
+  It is the time Cloudflare waits for the origin, the tunnel plus the server, never a visitor's whole wait. A template
+  counts only the paths that match it exactly: no empty or trailing segment, and nothing a more specific template
+  takes, so `/api/tx/:txid` leaves out `/api/tx/…/status` (a plain `/api/tx/%` match would count the two together).
+  Only the template is stored, never a path; a template none of whose requests reached the servers on a day has no entry for it.
 - **Firewall events** (`firewall`, `firewallActions`, `firewallSources`, `firewallRules`): requests a Cloudflare
   security feature acted on, per hour, and per day by action, by feature and by rule name.
 
-**Layout.** `data/YYYY-MM.json` holds one line per day; a day's `hours` holds its hours, keyed `00` to `23`.
+**Layout.** `data/YYYY-MM.json` holds one line per day; a day's `hours` holds its hours, keyed `00` to `23`, and its `endpoints` the
+times of each API template.
 `data/now.json` says when the last pull ran, its last complete hour, the public hosts it counts (`hosts`), and the
 status of each tunnel carrying requests to Bitview, by the hosts its ingress serves, with `public` true when Bitview's
 home page names one of them. Only public tunnels count toward the page's check; the others serve development hosts.
 
-**Exact or estimated.** Each breakdown is stored as `{"counts": {...}, "sampleInterval": N}`, and each day, hour
-and origin time counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts
+**Exact or estimated.** Each breakdown is stored as `{"counts": {...}, "sampleInterval": N}`, and each day, hour,
+origin time and endpoint time counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts
 apart, so those are estimates: Cloudflare keeps one request in N on busy days and scales its counts up; N is the
 estimate over the requests it kept. Unique IPs, IP classes and every field of a day without `hosts` come from
 Cloudflare's daily rollups, which count every request of the whole zone: N is 1.
@@ -105,4 +113,5 @@ lookups private.
 **How far back.** On Bitview's plan Cloudflare keeps a year of daily totals for the whole zone and a month of
 sampled data. The pull started on 2026-11-17 and keeps every day and hour from then on, so the history starts that far
 before it and only grows. Days count the public hosts alone from 2026-10-31, the first day of the sampled month when
-that began. A day or hour missing from the data is missing, never zero.
+that began. Endpoint times start on the oldest full day of the sampled month when they were first pulled
+(2026-11-21), and each full day joins once it is over. A day or hour missing from the data is missing, never zero.
