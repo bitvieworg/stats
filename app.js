@@ -235,6 +235,15 @@ function traffic(d, from) {
     + `<div class="pair">${small('pageViews', 'Page views a day', count, (x) => `${whole(x)} page views`)}${small('bytes', 'Data sent a day', bytes, (x) => `${bytes(x)} sent`)}</div>`;
 }
 
+/** Which of the two reads Bitview more, and how many times more: whoever is ahead is named first. */
+function outread(/** @type {number} */ ai, /** @type {number} */ search) {
+  const [[most, a], [least, b]] = [['AI crawlers', ai], ['Search engines', search]].sort((x, y) => y[1] - x[1]);
+  if (!a) return 'No AI crawler or search engine came';
+  if (!b) return `${most} came, ${least.replace('Search', 'search')} didn't`;
+  const times = a / b, n = times < 9.95 ? Number(times.toFixed(1)) : Math.round(times);
+  return n === 1 ? 'AI crawlers and search engines read about as much' : `${most} outread ${least.replace('Search', 'search')} ${whole(n)} to 1`;
+}
+
 /** What it's used for, who reads it and from where: the 30 days, all public sites, as bands. */
 function thirty(s) {
   const uses = s.uses.map((x) => [x.use, x.n, KINDS[x.kind][1]]);
@@ -248,7 +257,7 @@ function thirty(s) {
       + `<p class="sub">The ${count(s.routedAll)} requests of the 30 days to ${day(s.window.to)}, one square for every ${whole(USE)}, rounded, at least one; shares are of all of them.</p>`
       + `<ul class="key num">${Object.entries(KINDS).map(([k, [label, c]]) => `<li style="--c:${c}">${label}<b>${count(s.kinds[k])}</b><span>${share(s.kinds[k] / s.routedAll)}</span></li>`).join('')}</ul>`
       + bands(uses, USE, s.routedAll),
-    who: `<h2>${glue(`AI crawlers outread search engines ${(s.bots.ai[0][1] / s.bots.search).toFixed(1)} to 1`)}</h2>`
+    who: `<h2>${glue(outread(s.bots.ai[0][1], s.bots.search))}</h2>`
       + `<p class="sub">Requests from the bots Cloudflare verifies, by kind, over the same 30 days: ${share(s.bots.verified / s.bots.all)} of all requests, one square for every ${whole(BOT)}.</p>`
       + bands(bots, BOT, s.bots.all)
       + `<p class="note">AI agents also called Bitview's MCP server ${count(s.kinds.MCP)} times in those 30 days, ${share(s.kinds.MCP / s.routedAll)} of requests, counted by protocol rather than by Cloudflare's bot list.</p>`,
