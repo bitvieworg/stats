@@ -1,7 +1,7 @@
 // @ts-check
-// Draws the page from data.js's counts: every count in squares, the history first, then what Bitview is used for, who
-// reads it, from where, how fast, everything else and how we count.
-import { load, stats, sum, sieve, median, lastDay, answerTime, BREAKDOWNS, CHECK, BAD, failOf, tally, uptimeDays } from './data.js';
+// Draws the page from data.js's counts: every count in squares, the history first, then whether it's up, how fast,
+// what it's used for, who reads it, from where, everything else and how we count.
+import { load, stats, sum, sieve, median, lastDay, answerTime, BREAKDOWNS, CHECK, BAD, failOf, tally, uptimeDays, yearBefore, floods, perSecond } from './data.js';
 
 // ---------------------------------------------------------------- number and name formats
 const whole = new Intl.NumberFormat('en').format;
@@ -10,6 +10,8 @@ const count = new Intl.NumberFormat('en', { notation: 'compact', minimumSignific
 const long = new Intl.NumberFormat('en', { notation: 'compact', compactDisplay: 'long', maximumSignificantDigits: 3 }).format;
 const big = new Intl.NumberFormat('en', { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }).format;
 const small = new Intl.NumberFormat('en', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format;
+/** A figure for a sentence: one decimal below ten, whole from there. */
+const tidy = (/** @type {number} */ x) => (x < 9.95 ? Number(x.toFixed(1)) : Math.round(x));
 const fine = new Intl.NumberFormat('en', { style: 'percent', maximumSignificantDigits: 2 }).format;
 /** One rule for every share: one decimal from 1%, two below it. */
 const share = (/** @type {number} */ x) => (x < 0.0001 ? '<0.01%' : x < 0.01 ? small(x) : big(x));
@@ -57,7 +59,7 @@ const changeDay = (/** @type {any[]} */ days) => days.find((x) => x.hosts)?.date
 /**
  * Typical days (medians) of `read` per period, split at `from` so no period mixes the two counts. Periods with fewer
  * than `least` days are left out.
- * @returns {{key: string | number, first: string, run: number, v: number, days: number}[]} run 0 before the change, 1 from it
+ * @returns {{key: string | number, first: string, run: number, v: number}[]} run 0 before the change, 1 from it
  */
 function typical(days, read, from, period, least) {
   const groups = new Map();
@@ -68,7 +70,7 @@ function typical(days, read, from, period, least) {
     if (!groups.has(id)) groups.set(id, { key, first: x.date, run, vs: [] });
     groups.get(id).vs.push(v);
   }
-  return [...groups.values()].filter((g) => g.vs.length >= least).map(({ vs, ...g }) => ({ ...g, v: median(vs), days: vs.length }));
+  return [...groups.values()].filter((g) => g.vs.length >= least).map(({ vs, ...g }) => ({ ...g, v: median(vs) }));
 }
 /** A typical day of each month with 3 days or more: the current month shows within days, and October's one day after the change stays out. */
 const monthly = (days, read, from) => typical(days, read, from, (date) => date.slice(0, 7), 3);
@@ -82,10 +84,10 @@ function unitFor(max, most) {
 }
 
 /** Month columns' labels: every month on desktop, every third on the phone counted back from the last, each width's
- * first label of a year with the year under it. The last month says "so far" until its last day is counted. */
-function months(list) {
+ * first label of a year with the year under it. The last month says "so far" until its last day, `through` or before, is counted. */
+function months(list, through) {
   const n = list.length, onPhone = (i) => n <= 8 || (n - 1 - i) % 3 === 0;
-  const open = (m, i) => i === n - 1 && m.days < new Date(Date.UTC(...m.key.split('-').map(Number), 0)).getUTCDate();
+  const open = (m, i) => i === n - 1 && Date.parse(through) < Date.UTC(...m.key.split('-').map(Number), 0);
   let lp = '', ld = '';
   return list.map((m, i) => {
     const year = String(m.key).slice(0, 4), yp = onPhone(i) && year !== lp, yd = year !== ld;
@@ -94,50 +96,49 @@ function months(list) {
     return { ...m, label: MONTH(new Date(`${m.key}-15`)) + (open(m, i) ? '<br>so far' : ''), year, yp, yd, np: !onPhone(i) };
   });
 }
-/** Week columns' labels: the first day each one holds. */
-const weeks = (list) => list.map((w) => ({ ...w, label: day(w.first) }));
+/** Week columns' labels: the first day each one holds, five or so written however many weeks there are. */
+const weeks = (list) => list.map((w, i) => ({ ...w, label: day(w.first), np: (list.length - 1 - i) % Math.ceil(list.length / 5) > 0 }));
 
 /** "15 times", or "at least 18 times" when the last column counts the public sites alone and the same month a year
- * before all of them (the public sites are part of all of them, day by day, so their median can only be lower). */
+ * before all of them (the public sites are part of all of them, day by day, so their median can only be lower). Null when
+ * that month isn't there or the count hasn't doubled since. */
 function times(cols) {
-  const last = cols.at(-1), y = `${Number(String(last.key).slice(0, 4)) - 1}${String(last.key).slice(4)}`;
-  const ago = cols.find((c) => c.key === y) ?? cols[0], r = last.v / ago.v;
+  const last = cols.at(-1), ago = cols.find((c) => c.key === yearBefore(last.key)), r = last.v / ago?.v;
+  if (!(r >= 2)) return null;
   return last.run === ago.run ? `${Math.round(r)} times` : `at least ${Math.floor(r)} times`;
 }
 
 // ---------------------------------------------------------------- the chart form: columns of squares
 /**
  * Columns of squares, one for every `unit` (rounded, one at least above 0), bottoms aligned, with `top(value, last)`
- * written over the first column, the last, and the last before the change. `over` draws outlined squares on top, up
- * to that value. A chart whose columns cross the change gets a gap with a dashed line there; both runs are drawn alike,
- * so the line and its key say what changed. The words `say` sit above the first `k` share of columns, [phone,
- * desktop]; 0 puts them above all of them.
+ * written over the first column and the last. `over` draws outlined squares on top, up to that value. The words `say`
+ * sit above the first `k` share of columns, [phone, desktop]; 0 puts them above all of them. `first` is words in the
+ * chart itself, over the first column.
  * @param {{cols: any[], unit: number, say: string, c: string, per: [number, number], k?: [number, number],
- *   top: (v: number, last: boolean) => string}} o
+ *   first?: string, top: (v: number, last: boolean) => string}} o
  */
 function columns(o) {
-  const n = o.cols.length, at = o.cols.findIndex((c) => c.run === 1), split = at > 0;
-  const tracks = split ? `repeat(${at}, minmax(0, 1fr)) var(--brk) repeat(${n - at}, minmax(0, 1fr))` : `repeat(${n}, minmax(0, 1fr))`;
+  const n = o.cols.length;
   const [kp, kd] = (o.k ?? [0, 0]).map((r) => (r ? Math.round(n * r) : n));
-  const shown = new Set([0, n - 1, at - 1]);
   const squares = (v) => (v > 0 ? Math.max(1, Math.round(v / o.unit)) : 0);
   const under = (i) => [i < kp && 'u-p', i < kd && 'u-d'];
   const html = o.cols.map((c, i) => {
     const filled = squares(c.v), open = c.over == null ? 0 : Math.max(0, squares(c.over) - filled);
     const year = c.yp || c.yd ? `<span class="y${c.yp ? ' yp' : ''}${c.yd ? ' yd' : ''}">${c.year}</span>` : '';
     const cls = ['col', ...under(i), c.np && 'np'].filter(Boolean).join(' ');
-    return `<div class="${cls}" aria-hidden="true"><b>${shown.has(i) ? o.top(c.v, i === n - 1) : ''}</b><span>${'<i></i>'.repeat(filled)}${'<i class="o"></i>'.repeat(open)}</span><small>${c.label}${year}</small></div>`;
+    return `<div class="${cls}" aria-hidden="true">${i === 0 && o.first ? `<div class="words">${o.first}</div>` : ''}<b>${i === 0 || i === n - 1 ? o.top(c.v, i === n - 1) : ''}</b><span>${'<i></i>'.repeat(filled)}${'<i class="o"></i>'.repeat(open)}</span><small>${c.label}${year}</small></div>`;
   });
-  if (split) html.splice(at, 0, `<em class="${['brk', ...under(at)].filter(Boolean).join(' ')}" aria-hidden="true"></em>`);
-  const over = (k) => k + (split && at < k ? 1 : 0);
-  return `<figure class="cols num" style="--tracks:${tracks};--kp:${over(kp)};--kd:${over(kd)};--pp:${o.per[0]};--pd:${o.per[1]};--c:${o.c}"><div class="say">${o.say}</div>${html.join('')}</figure>`;
+  return `<figure class="cols num" style="--tracks:repeat(${n}, minmax(0, 1fr));--kp:${kp};--kd:${kd};--pp:${o.per[0]};--pd:${o.per[1]};--c:${o.c}"><div class="say">${o.say}</div>${html.join('')}</figure>`;
 }
 
 /** What one square stands for, with a square of the chart's colour. */
 const unit = (/** @type {string} */ what) => `<p class="unit"><i></i><span>One square: ${what}</span></p>`;
 
-/** The key of the dashed line in a chart that crosses the change of count. */
-const change = (from) => `<p class="unit change"><i></i><span>At the dashed line, ${day(from)}, the count narrows from all of Bitview's sites, development ones included, to the public sites alone.</span></p>`;
+/** What a chart of columns shows, said to a screen reader month by month. */
+const monthList = (/** @type {string} */ what, /** @type {any[]} */ cols) => `<p class="sr">${what}. ${cols.map((c) => `${monthName(new Date(`${c.key}-15`))}: ${whole(Math.round(c.v))}`).join(', ')}.</p>`;
+
+/** What changed on the day the count narrowed, for a chart that crosses it. */
+const counted = (from) => `Before ${day(from)}, everything on our domain was counted, development sites included; since then only the public sites`;
 
 /** What one square of a band stands for: a round unit that keeps the biggest row to about 100 squares, so no row
  * fills the screen and the small ones still differ. */
@@ -184,7 +185,7 @@ function checks(s, d) {
   const n = rows.filter((r) => r[3]).length;
   return {
     off: n,
-    title: n ? `${n} thing${n > 1 ? 's' : ''} to look at` : 'All fine',
+    title: n ? `${n} thing${n > 1 ? 's' : ''} to look at` : 'Up now',
     html: `<p>The last 24 hours to ${clock(d.now.through)} UTC against the 7 days before, for the three public hosts.</p>`
       + rows.map(([label, v, usual, isOff, note]) => `<div class="${isOff ? 'off' : ''}"><span>${label}<small>${note}</small></span><span>${v}${usual ? `<small>${usual}</small>` : ''}</span></div>`).join(''),
   };
@@ -201,38 +202,56 @@ function status(s, d) {
     button.setAttribute('aria-expanded', String(open));
     panel.hidden = !open;
   });
-  return up;
 }
 
 // ---------------------------------------------------------------- the sections
-/** The hero: distinct IP addresses on a typical day of each month, the one count with one scope all year. */
-function hero(d) {
-  const cols = months(monthly(d.full, (x) => x.uniques));
-  const u = unitFor(Math.max(...cols.map((c) => c.v)), 45);
-  const say = `<h1><span class="x">${times(cols).replace(' times', '×')}</span> ${glue('as many different IP addresses reach Bitview a day as a year ago')}</h1>`
-    + unit(`${whole(u)} different IP addresses on a typical day of the month (its median)`)
-    + `<p class="sr">${cols.map((c) => `${monthName(new Date(`${c.key}-15`))}: ${whole(c.v)}`).join(', ')}.</p>`;
-  return columns({ cols, unit: u, say, c: 'var(--count)', per: [2, 3], k: [0.77, 0.62], top: (v, last) => (last ? `<span class="now">${whole(v)}</span> a day` : whole(v)) })
-    + `<p class="close">Cloudflare counts them across all of Bitview's sites, development ones included. We receive only that count and keep no address. One person can use several addresses, and many people can share one.</p>`;
+/** The kinds of request, each with its label and colour. */
+const KINDS = { API: ['API calls', 'var(--count)'], Pages: ['Pages opened', 'var(--page)'], Files: ['Files pages load', 'var(--grouped)'], MCP: ['AI agents, over MCP', 'var(--ai)'] };
+
+/** Requests every second now and a year ago, a line each, in words that hold whether it grew, fell or has no year behind it. */
+function everySecond(/** @type {number} */ now, /** @type {number | null} */ ago) {
+  const say = (x) => (x < 1 ? 'fewer than one' : whole(tidy(x)));
+  const lines = [`Bitview gets ${say(now)} request${now < 1 || tidy(now) === 1 ? '' : 's'} every second.`];
+  if (ago != null) lines.push(`A year ago, ${say(ago) === say(now) ? 'about as many' : say(ago)}.`);
+  return lines.map((l) => `<span>${glue(l)}</span>`).join(' ');
 }
 
-/** The three kinds of request, each with its label and colour. */
-const KINDS = { API: ['API calls', 'var(--count)'], Pages: ['Pages opened', 'var(--page)'], MCP: ['AI agents, over MCP', 'var(--ai)'] };
+/** Columns for a count's typical day of each month, split at `from` when the change of count touches it. */
+const yearOf = (d, read, from) => months(monthly(d.full, read, from), d.full.at(-1).date);
 
-/** Requests, page views and data sent on a typical day of each month, the change of count drawn. */
+/** The hero: requests a second now and a year ago over the requests of each month, then whether it's up and how fast,
+ * each a link to its section, and the way to Bitview itself. */
+function hero(d, s, from) {
+  const cols = yearOf(d, (x) => x.requests, from), u = unitFor(Math.max(...cols.map((c) => c.v)), 44), n = cols.length;
+  const before = d.full.findLast((x) => x.date < from), at = d.full.find((x) => x.date === from);
+  // Every site was counted a year ago and the public ones alone now, so the real growth is larger, or the real fall smaller.
+  const so = s.yearAgo != null && yearBefore(s.window.from) < from ? `, so the ${s.perSecond < s.yearAgo ? 'fall is at most' : 'growth is at least'} what is shown` : '';
+  const flood = floods(d.full), calm = s.month.filter((x) => !flood.includes(x)), left = s.month.length - calm.length;
+  const month = thirtyDays(uptimeDays(d));
+  return `<div class="first">${columns({
+    cols, unit: u, c: 'var(--count)', per: [2, 3], k: [(n - 1) / n, (n - 1) / n], top: (v, last) => count(v) + (last ? ' a day' : ''),
+    first: unit(`${whole(u)} requests a day`),
+    say: `<h1>${everySecond(s.perSecond, s.yearAgo)}</h1>${monthList('Requests on a typical day of each month', cols)}`,
+  })}<p class="proof num"><a href="#uptime"><b>Up</b> <span>${answeredShare(month.rate, month)} of requests answered in 30 days</span></a><a href="#up"><b>Fast</b> <span>half the answers in under ${Math.round(s.up.p50)} ms today</span></a><a href="https://bitview.space/"><b>Free</b> <span>explore Bitcoin’s data on Bitview</span></a></p></div>`
+    + `<p class="note">Each month shows its typical day (its median). ${counted(from)}${so}.</p>`
+    + `<p class="note">The requests a second are averaged over the 30 days to ${day(s.window.to)}${s.yearAgo == null ? '' : ', and over the same days a year ago'}.${left ? ` Without the ${left > 1 ? `${left} days` : 'day'} when a flood of IP addresses came, it is ${whole(tidy(perSecond(calm)))} a second.` : ''} On ${day(before.date)} all sites made ${long(before.requests)} requests; on ${day(from)} the public ones alone made ${long(at.requests)}.</p>`;
+}
+
+/** Distinct IP addresses on a usual day of each month, the days a flood came left out, then page views and data sent. */
 function traffic(d, from) {
-  const year = (f) => months(monthly(d.full, (x) => x[f], from));
-  const req = year('requests'), u = unitFor(Math.max(...req.map((c) => c.v)), 44), said = times(req);
+  const flood = floods(d.full), most = flood.toSorted((a, b) => b.uniques - a.uniques)[0];
+  const cols = yearOf(d, (x) => (flood.includes(x) ? null : x.uniques)), u = unitFor(Math.max(...cols.map((c) => c.v)), 45);
   const before = d.full.findLast((x) => x.date < from), at = d.full.find((x) => x.date === from);
   const small = (f, title, fm, what) => {
-    const cols = year(f), su = unitFor(Math.max(...cols.map((c) => c.v)), 24);
-    return columns({ cols, unit: su, c: 'var(--count)', per: [2, 2], top: fm, say: `<h3>${title}, ${times(cols)} a year ago</h3>${unit(`${what(su)} on a typical day of the month`)}` });
+    const cols = yearOf(d, (x) => x[f], from), grew = times(cols), su = unitFor(Math.max(...cols.map((c) => c.v)), 24);
+    return columns({ cols, unit: su, c: 'var(--count)', per: [2, 2], top: fm, say: `<h3>${title}${grew ? `, ${grew} a year ago` : ''}</h3>${unit(`${what(su)} on a typical day of the month`)}` });
   };
   return columns({
-    cols: req, unit: u, c: 'var(--count)', per: [2, 3], k: [0, 0.38], top: count,
-    say: `<h2>${glue(`${said[0].toUpperCase()}${said.slice(1)} as many requests as a year ago`)}</h2>${unit(`${whole(u)} requests on a typical day of the month (its median)`)}${change(from)}`,
-  }) + `<p class="note">At least, because ${monthName(new Date(`${req.at(-1).key}-15`)).split(' ')[0]} counts the public sites alone. On ${day(before.date)} all sites made ${long(before.requests)} requests; on ${day(from)} the public ones alone made ${long(at.requests)}.</p>`
-    + `<div class="pair">${small('pageViews', 'Page views a day', count, (x) => `${whole(x)} page views`)}${small('bytes', 'Data sent a day', bytes, (x) => `${bytes(x)} sent`)}</div>`;
+    cols, unit: u, c: 'var(--count)', per: [2, 3], k: [0.77, 0.62], top: whole,
+    say: `<h2>${glue(`About ${whole(Number(cols.at(-1).v.toPrecision(2)))} different IP addresses reach Bitview on a usual day`)}</h2>${unit(`${whole(u)} different IP addresses on a usual day of the month (its median)`)}${monthList('Different IP addresses on a usual day of each month', cols)}`,
+  }) + `<p class="note">${flood.length ? `${flood.length > 1 ? `${flood.length} days between ${when(flood[0].date, flood.at(-1).date)} and ${dayYear(new Date(flood.at(-1).date))} are` : `${dayYear(new Date(flood[0].date))} is`} left out: a flood of addresses came, ${flood.length > 1 ? 'up to ' : ''}${whole(most.uniques)}${flood.length > 1 ? ` on ${day(most.date)}` : ''}. ` : ''}Cloudflare counts them across all of Bitview's sites, development ones included. We receive only that count and keep no address. One person can use several addresses, and many people can share one.</p>`
+    + `<div class="pair">${small('pageViews', 'Page views a day', count, (x) => `${whole(x)} page views`)}${small('bytes', 'Data sent a day', bytes, (x) => `${bytes(x)} sent`)}</div>`
+    + `<p class="note">In October page views were mostly the development sites' own: ${count(before.pageViews)} on ${day(before.date)} for all sites, ${count(at.pageViews)} on ${day(from)} for the public ones.</p>`;
 }
 
 /** Which of the two reads Bitview more, and how many times more: whoever is ahead is named first. */
@@ -240,7 +259,7 @@ function outread(/** @type {number} */ ai, /** @type {number} */ search) {
   const [[most, a], [least, b]] = [['AI crawlers', ai], ['Search engines', search]].sort((x, y) => y[1] - x[1]);
   if (!a) return 'No AI crawler or search engine came';
   if (!b) return `${most} came, ${least.replace('Search', 'search')} didn't`;
-  const times = a / b, n = times < 9.95 ? Number(times.toFixed(1)) : Math.round(times);
+  const n = tidy(a / b);
   return n === 1 ? 'AI crawlers and search engines read about as much' : `${most} outread ${least.replace('Search', 'search')} ${whole(n)} to 1`;
 }
 
@@ -262,7 +281,7 @@ function thirty(s) {
       + bands(bots, BOT, s.bots.all)
       + `<p class="note">AI agents also called Bitview's MCP server ${count(s.kinds.MCP)} times in those 30 days, ${share(s.kinds.MCP / s.routedAll)} of requests, counted by protocol rather than by Cloudflare's bot list.</p>`,
     where: `<h2>${glue(`${Math.round((s.countries[0][1] / places) * 100)}% from ${/^United|Netherlands/.test(first) ? 'the ' : ''}${first}`)}</h2>`
-      + `<p class="sub">Requests by the country Cloudflare places the IP address in, ${s.countries.length} in all, the same 30 days, one square for every ${whole(PLACE)}.</p>`
+      + `<p class="sub">Requests by the country Cloudflare places the IP address in, ${s.countries.length} in all, the same 30 days, one square for every ${whole(PLACE)}. Programs run in data centers, so a country is often where a machine stands.</p>`
       + bands(where, PLACE, places),
   };
 }
@@ -285,6 +304,8 @@ const answeredShare = (/** @type {number} */ x, t) => {
   const r = rounded(x, t);
   return `${((1 - r.x) * 100).toFixed(r.decimals)}%`;
 };
+/** The 30 full days' tally; a day without a record is left out, never counted as fine. */
+const thirtyDays = (slots) => tally(slots.slice(-31, -1).filter((s) => s.t).flatMap((s) => s.parts));
 const byKind = (t) => Object.values(t.by).sort((a, b) => b.n - a.n);
 const isBad = (s) => !s.today && s.t?.rate > BAD;
 /** "380 of 114,665,731" when exact; "about 380 of 115 million" when Cloudflare sampled some of it. */
@@ -307,8 +328,7 @@ function badDays(slots) {
 /** Uptime: the share of requests answered in the 30 days and the year, a mark a day, and how many days were bad. */
 function uptime(d) {
   const slots = uptimeDays(d), last = slots.at(-2).date, today = slots.at(-1).date;
-  // Days without a record are left out of both, never counted as fine.
-  const month = tally(slots.slice(-31, -1).filter((s) => s.t).flatMap((s) => s.parts));
+  const month = thirtyDays(slots);
   const year = tally(slots.slice(0, -1).filter((s) => s.t).flatMap((s) => s.parts));
   const bad = badDays(slots);
   // Before the change day the counts are the whole zone's, development sites included: they can't be told apart now.
@@ -426,11 +446,11 @@ function readDays(slots, through) {
 }
 
 /** How fast: a typical day of each week since the answer times were first counted. */
-function speed(d, s, from, title) {
+function speed(d, s, from) {
   const cols = weeks(weekly(d.full, (x) => x.origin?.p50, from)), p95 = weekly(d.full, (x) => x.origin?.p95, from);
   cols.forEach((w, i) => { w.over = p95[i].v; });
-  return `<div><h2>${glue(`Half the answers in under ${Math.round(s.up.p50)} ms`)}</h2><p class="sub">How long Cloudflare waited for Bitview's servers on the requests it passed on, the trip there and back included, in the last 24 hours; 95% in under ${Math.round(s.up.p95)} ms. Below, a typical day of each week since they were first counted. The checks behind “${title}” open from the top of the page.</p></div>`
-    + columns({ cols, unit: 10, c: 'var(--ink)', per: [4, 3], top: (v) => `${Math.round(v)} ms`, say: `${unit('10 ms. Filled, half the answers took less; with the outlined ones, 95% did.')}${change(from)}` });
+  return `<div><h2>${glue(`Half the answers in under ${Math.round(s.up.p50)} ms`)}</h2><p class="sub">How long Cloudflare waited for Bitview's servers on the requests it passed on, the trip there and back included, in the last 24 hours; 95% in under ${Math.round(s.up.p95)} ms. Below, a typical day of each week since they were first counted. The checks open from the line at the top of the page.</p></div>`
+    + columns({ cols, unit: 10, c: 'var(--ink)', per: [4, 3], top: (v) => `${Math.round(v)} ms`, say: `${unit('10 ms. Filled, half the answers took less; with the outlined ones, 95% did.')}<p class="unit"><span>${counted(from)}.</span></p>` });
 }
 
 /** Milliseconds at two digits: "162", "2.5", "0.016". */
@@ -468,12 +488,12 @@ function ruler(f) {
     + `<p class="note">Clearly faster or slower means at least ${f.apart} times, by more than a day's normal ups and downs, for typical answers and for the slowest one in ten alike. Listed is what's asked at least ${whole(f.least)} times a day; <a href="https://github.com/bitvieworg/stats/tree/main/data/endpoints">the rest, and every day,</a> are in the data.</p>`;
 }
 
-/** Every other breakdown, compact: a heading and one wrapped line of its biggest shares. */
+/** Every other breakdown, compact: a heading and its biggest shares, a bar under each. */
 function rest(s) {
   const tally = BREAKDOWNS.map(([f, t]) => {
     const list = sum(s.month, f), all = list.reduce((a, [, v]) => a + v, 0);
     const label = f === 'colos' || f === 'status' ? (k) => k : words;
-    const items = all ? head(list, 6).map(([k, v], i, a) => `<span>${i === a.length - 1 && a.length < list.length ? k : label(k)} <b>${share(v / all)}</b></span>`).join(' ') : 'None in these 30 days.';
+    const items = all ? head(list, 6).map(([k, v], i, a) => `<span style="--w:${((v / all) * 100).toFixed(2)}%">${i === a.length - 1 && a.length < list.length ? k : label(k)} <b>${share(v / all)}</b></span>`).join(' ') : 'None in these 30 days.';
     return `<div><h3>${t}, ${list.length}</h3><p>${items}</p></div>`;
   }).join('');
   return `<h2>${glue('Everything else we count')}</h2><p class="sub">Every other breakdown Cloudflare gives for the three public hosts, as shares of the same 30 days. Shares from sampled data are estimates.</p><div class="tally num">${tally}</div>`;
@@ -502,8 +522,9 @@ function how(d) {
 // ---------------------------------------------------------------- the page
 const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 try {
-  const d = await load(), s = stats(d), from = changeDay(d.days), checked = status(s, d), said = thirty(s);
-  $('hero').innerHTML = hero(d);
+  const d = await load(), s = stats(d), from = changeDay(d.days), said = thirty(s);
+  status(s, d);
+  $('hero').innerHTML = hero(d, s, from);
   $('traffic').innerHTML = traffic(d, from);
   $('uses').innerHTML = said.uses;
   $('who').innerHTML = said.who;
@@ -511,7 +532,7 @@ try {
   const up = uptime(d);
   $('uptime').innerHTML = up.html;
   readDays(up.slots, d.now.through);
-  $('up').innerHTML = speed(d, s, from, checked.title);
+  $('up').innerHTML = speed(d, s, from);
   $('speed').innerHTML = ruler(d.endpoints);
   $('rest').innerHTML = rest(s);
   $('how').innerHTML = how(d);

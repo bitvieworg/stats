@@ -46,6 +46,7 @@ export function sum(days, field) {
   return [...out].sort((a, b) => b[1] - a[1]);
 }
 
+const FILES = 'Scripts, fonts and images';
 /** What a route family is used for, in plain words; families not named here are "other API calls". */
 const USE = {
   'API address': 'Look up an address', 'API series': 'Read a data series', 'API tx': 'Check a transaction',
@@ -55,6 +56,8 @@ const USE = {
   'API mining': 'Follow mining', 'API difficulty-adjustment': 'Follow mining',
   'API server': 'Check the server', 'API health': 'Check the server', 'API version': 'Check the server',
   'Pages studio': 'Open Studio', 'Pages explorer': 'Open the Explorer',
+  // Files a page loads by itself: nobody opened them, so they aren't pages.
+  'Pages assets': FILES, 'Pages modules': FILES,
 };
 
 /** A route's family: its kind and first folder, `/api/` and `/api/v1/` left out. */
@@ -71,7 +74,7 @@ function uses(days) {
   const m = new Map();
   for (const d of days) for (const [kind, rs] of Object.entries(d.routes?.counts ?? {})) for (const [r, [n]] of Object.entries(rs)) {
     const use = kind === 'MCP' ? 'AI agents, over MCP' : USE[family(kind, r)] ?? (kind === 'API' ? 'Other API calls' : 'Other pages');
-    const u = m.get(use) ?? { use, kind, n: 0 };
+    const u = m.get(use) ?? { use, kind: use === FILES ? 'Files' : kind, n: 0 };
     u.n += n;
     m.set(use, u);
   }
@@ -92,24 +95,36 @@ export function lastDay(d) {
 /** A typical hour's answer time (the median of the hours' `p50` or `p95`), in ms. */
 export const answerTime = (hs, q) => median(hs.map((h) => h.origin?.[q]));
 
-/** The 30 days' counts (the last 30 full days with routes, all public hosts) and the last 24 hours' answer times. */
+/** The same date a year before. */
+export const yearBefore = (/** @type {string} */ date) => `${Number(date.slice(0, 4)) - 1}${date.slice(4)}`;
+/** The days a flood of IP addresses came: more than 5 times its month's middle day. */
+export function floods(/** @type {any[]} */ days) {
+  const months = Map.groupBy(days, (x) => x.date.slice(0, 7));
+  return [...months.values()].flatMap((xs) => { const most = 5 * median(xs.map((x) => x.uniques)); return xs.filter((x) => x.uniques > most); });
+}
+/** Requests in an average second of some days. */
+export const perSecond = (days) => days.reduce((a, x) => a + x.requests, 0) / (days.length * 86400);
+
+/** The 30 days' counts (the last 30 full days with routes, all public hosts), the requests a second of the same dates a
+ * year before (null until the record reaches back to them) and the last 24 hours' answer times. */
 export function stats(d) {
   const month = d.full.filter((x) => x.routes).slice(-30);
-  const kinds = { API: 0, Pages: 0, MCP: 0 };
+  const kinds = { API: 0, Pages: 0, Files: 0, MCP: 0 };
   const u = uses(month);
   for (const x of u) kinds[x.kind] += x.n;
   const bots = sum(month, 'bots');
   const of = (c) => bots.find(([k]) => k === c)?.[1] ?? 0;
-  const { recent } = lastDay(d);
+  const { recent } = lastDay(d), from = month[0].date, to = month.at(-1).date, [first, last] = [from, to].map(yearBefore);
   return {
-    month, kinds, uses: u, routedAll: kinds.API + kinds.Pages + kinds.MCP,
+    perSecond: perSecond(month), yearAgo: d.full[0].date <= first ? perSecond(d.full.filter((x) => x.date >= first && x.date <= last)) : null,
+    month, kinds, uses: u, routedAll: kinds.API + kinds.Pages + kinds.Files + kinds.MCP,
     bots: { all: bots.reduce((s, [, v]) => s + v, 0), verified: bots.filter(([k]) => k).reduce((s, [, v]) => s + v, 0), ai: AI.map((c) => [c, of(c)]), search: of('Search Engine Crawler'), list: bots.filter(([k]) => k) },
     countries: sum(month, 'countries'),
     up: {
       servers: d.now.tunnels.filter((t) => t.public).reduce((s, t) => s + (t.status === 'healthy' ? t.servers : 0), 0),
       p50: answerTime(recent, 'p50'), p95: answerTime(recent, 'p95'),
     },
-    window: { from: month[0].date, to: month.at(-1).date },
+    window: { from, to },
   };
 }
 
