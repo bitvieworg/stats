@@ -86,6 +86,8 @@ turned off and deleted that day.
   use several and many can share one, and they can't be added up across days. Counted for the whole zone only.
 - **Page views** (`pageViews`): responses that are pages: HTML with status 200, as Cloudflare's daily totals count
   them (on 2026-11-28 the two counts were 550,307 and 549,981).
+- **Page views by page** (`pages`): the same, by the first folder of the path, the front page under `""`; for each full day
+  since 2026-11-25.
 - **Bandwidth** (`bytes`): bytes sent to clients; `cachedRequests` and `cachedBytes` are the part served from cache,
   a cache hit, as Cloudflare's daily totals count it.
 - **Origin times** (`origin`): how long Cloudflare waited for Bitview's servers on the requests it passed on, the trip there
@@ -115,12 +117,18 @@ turned off and deleted that day.
 `data/endpoints/YYYY-MM.json` holds each day's times per API template, `wait` and `work`, and `data/endpoints.json` what the page
 shows of them.
 `data/page.json` holds the other sums the page shows, made by the same run from the days above, as of its `through`:
-requests in an average second over thirteen stretches of 30 full days, a twelfth of a year apart (`perSecond`); the middle
-day's unique IPs in the last and the first of them, days of a flood left out (`uniques`); the share of requests that got a
-5xx, by day and over the last 30 days, today so far in both (`failed`); origin times of all requests of the last 24 hours,
-asked of Cloudflare as one, and by week those of its middle day (`origin`); the last 30 days' requests by use, bot category
-and country, the ten largest of each and the sum of all (`uses`, `bots`, `countries`); and the ten API templates asked most
-(`asked`).
+requests in an average second over thirteen stretches of 30 full days, a twelfth of a year apart (`perSecond`), and the middle
+day's unique IPs in each of them, days of a flood left out (`uniques`); the share of requests that got a 5xx, by day and over
+the last 24 hours (`failed`); origin times of all requests of the last 24 hours, asked of Cloudflare as
+one, and by week those of its middle day (`origin`).
+Of the last 30 full days: what came of the requests, by status: answered, not there (404 and 410), hung up on before the answer
+(499), any other 4xx, failed (`ends`); the bytes sent, those of them from Cloudflare's copies (cache hits only, so at least that many), and the size of the whole blockchain from Bitview's own `block_size_cumulative` (`sent`); requests in an
+average second of each UTC hour of the day (`clock`), with the least and the most busy hour since the public hosts are counted
+apart; the requests by use, bot category and operating system, the ten largest of each and the sum of all (`uses`, `bots`,
+`systems`); the page views in all and of the ten pages opened most, a page being its first folder with every page inside it
+(`pages`); the requests a second of each of the seven largest countries, and of all others together under "", each on its own
+middle day (`countries`); the ten API templates asked most (`asked`); and the requests a day to the MCP address, at its own host and
+at `/mcp`, without the openings of the page about it (`mcp`).
 `data/now.json` says when the last pull ran, its last complete hour, the public hosts it counts (`hosts`), and the
 status of each tunnel carrying requests to Bitview, by the hosts its ingress serves, with `public` true when Bitview's
 home page names one of them; the others serve development hosts. The page doesn't read it: each visitor's browser asks
@@ -128,7 +136,7 @@ Bitview itself whether it is up.
 
 **Exact or estimated.** Each breakdown is stored as `{"counts": {...}, "sampleInterval": N}`, and each day, hour,
 origin time and endpoint wait counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts
-apart, so those are estimates: Cloudflare keeps one request in N on busy days and scales its counts up; N is the
+apart, so those are estimates: Cloudflare keeps one request in N and scales its counts up; N is the
 estimate over the requests it kept. Unique IPs, IP classes and every field of a day without `hosts` come from
 Cloudflare's daily rollups, which count every request of the whole zone: N is 1.
 

@@ -4,7 +4,7 @@ import { ten, weeks } from "./answers.js";
 import { ask } from "./ask.js";
 import { block, camera, draw, ground, paint, pave, room, STONE, TRAY } from "./cubes.js";
 import { get } from "./read.js";
-import { ROW, second, sign, SIGN, TABLE, towers, wait, year as stand } from "./pictures.js";
+import { abreast, AISLE, clock, crowd, each, heap, lying, outOf, ROW, second, sign, SIGN, TABLE, thousand, wait, year as stand } from "./pictures.js";
 
 /** A day with more than 1 question in 1,000 unanswered is a missing stone. */
 const BAD = .001;
@@ -28,23 +28,26 @@ const many = (/** @type {number} */ n) => n < .95 ? "less than one" : commas(Mat
 // ---------------------------------------------------------------- drawing
 const night = matchMedia("(prefers-color-scheme: dark)");
 /** @type {(() => void)[]} */ const drawn = [];
+/** Pictures are drawn one after the other, with a breath between them, so that the page answers a finger meanwhile. */
+let turn = Promise.resolve();
 /**
  * Draws in a box, now and whenever its size or the light changes. Every height is of `svh` or `vw`, which Safari's bar doesn't change.
  * @param {HTMLElement} box @param {(c: CanvasRenderingContext2D, on: { dark: boolean, w: number, h: number }, tag: (text: string, x: number, y: number, by?: string, name?: string) => HTMLElement) => void} how
+ * @param {boolean} [first] before all that wait for their turn
  * @returns {() => void} draws again, when what it shows has changed
  */
-function picture(box, how) {
+function picture(box, how, first) {
   const canvas = box.appendChild(document.createElement("canvas")); let was = "";
   const now = () => {
     const w = canvas.clientWidth, h = canvas.clientHeight, dark = night.matches, name = `${w} ${h} ${dark}`;
-    if (!w || !h || name === was) return; // no room: a window made a point wide
+    if (w < 100 || !h || name === was) return; // no room between the margins: Chromium makes the window 4 points wide for a moment when it takes a picture of the whole page
     was = name;
     const px = Math.min(3, devicePixelRatio), c = /** @type {CanvasRenderingContext2D} */ (canvas.getContext("2d"));
     canvas.width = Math.round(w * px); canvas.height = Math.round(h * px); c.scale(px, px);
     box.querySelectorAll(":scope > span").forEach((s) => s.remove());
     how(c, { dark, w, h }, (text, x, y, by = "0 0", name = "") => { const s = document.createElement("span"); s.textContent = text; s.className = name; s.style.cssText = `left:${x}px;top:${y}px;translate:${by}`; box.append(s); return s; });
   };
-  drawn.push(now); now();
+  if (first) { drawn.push(now); now(); } else turn = turn.then(() => new Promise((done) => setTimeout(done))).then(() => { drawn.push(now); now(); });
   return () => { was = ""; now(); };
 }
 night.addEventListener("change", () => drawn.forEach((f) => f()));
@@ -56,21 +59,27 @@ function fit(r, { from, to, low, most }) {
   const size = Math.min((to - from) / (r[2] - r[0]), most / (r[3] - r[1]));
   return { size, ox: from - r[0] * size, oy: low - r[3] * size };
 }
+/** How far what is read or touched keeps from the glass's two sides: page.css. */
+const clear = () => { const { paddingLeft, paddingRight } = getComputedStyle(document.body); return { left: parseFloat(paddingLeft), right: parseFloat(paddingRight) }; };
 /** The words' two sides, inside a picture that runs from one side of the screen to the other. */
-const sides = (/** @type {HTMLElement} */ box, /** @type {number} */ w) => { const from = /** @type {HTMLElement} */ (box.parentElement).getBoundingClientRect().left - box.getBoundingClientRect().left; return { from, to: w - Math.max(Math.min(from, 24), parseFloat(getComputedStyle(box).getPropertyValue("--fade"))) }; };
+const sides = (/** @type {HTMLElement} */ box, /** @type {number} */ w) => { const { left } = box.getBoundingClientRect(); return { from: /** @type {HTMLElement} */ (box.parentElement).getBoundingClientRect().left - left, to: Math.min(w - Math.max(24, parseFloat(getComputedStyle(box).getPropertyValue("--fade"))), innerWidth - clear().right - left) }; };
 
-picture($("sign"), (c, on) => { const all = sign(); draw(c, all, fit(room(all, SIGN), { from: 20, to: on.w - 20, low: on.h - 46, most: on.h - 50 }), { ...on, view: SIGN }); });
+/** From side to side of the words, and on a wide screen past them. */
+picture($("sign"), (c, on) => { const all = sign(), { left, right } = clear(), words = $("how").getBoundingClientRect(); draw(c, all, fit(room(all, SIGN), { from: Math.max(left, Math.min(60, words.left)), to: on.w - Math.max(right, Math.min(60, on.w - words.right)), low: on.h - 46, most: on.h - 50 }), { ...on, view: SIGN }); });
 
 /** @typedef {{ all: number, top: Record<string, number> }} Counts the largest counts of a breakdown, and the sum of all of them */
-/** @typedef {{ through: string, change: string, perSecond: (number | null)[], uniques: { now: number, yearAgo: number | null }, failed: { day: number | null, month: number | null, days: Record<string, number | null> },
- *   origin: { p50: number | null, p95: number | null, weeks: Record<string, { p50: number, p95: number }> }, uses: Counts, bots: Counts, countries: Counts, asked: string[] }} Page data/page.json, as README describes it */
+/** @typedef {{ through: string, change: string, perSecond: (number | null)[], uniques: (number | null)[], ends: Record<string, number>, sent: { bytes: number, copies: number, chain: number }, clock: { hours: number[], least: [string, number], most: [string, number] }, failed: { day: number | null, days: Record<string, number | null> },
+ *   origin: { p50: number | null, p95: number | null, weeks: Record<string, { p50: number, p95: number }> }, uses: Counts, bots: Counts, countries: Record<string, number>, asked: string[],
+ *   pages: Counts, systems: Counts, mcp: number }} Page data/page.json, as README describes it */
 const [counted, times] = ["page", "endpoints"].map((name) => get(/** @type {"page" | "endpoints"} */ (name)).catch((e) => { console.error(e); return null; }));
 /** The count comes every hour. After a day without one the page stops saying "today", and says how far it goes. */
 const fresh = (/** @type {Page} */ f) => Date.now() - Date.parse(f.through) < 864e5;
 /** Questions in an average second, now. */
 const usual = (/** @type {Page} */ f) => /** @type {number} */ (f.perSecond.at(-1));
-/** The share that got no answer in the last 24 hours, when it is worth a word; else 0. */
+/** The share that failed on our side in the last 24 hours, when it is worth a word; else 0. */
 const recent = (/** @type {Page} */ f) => fresh(f) && (f.failed.day ?? 0) > BAD ? f.failed.day ?? 0 : 0;
+/** The share of the last 30 full days that failed on our side. */
+const lostShare = (/** @type {Page} */ f) => (f.ends.failed ?? 0) / Object.values(f.ends).reduce((a, b) => a + b, 0);
 /** The last day with a count. */
 const latest = (/** @type {Page} */ f) => /** @type {string} */ (Object.keys(f.failed.days).at(-1));
 
@@ -84,7 +93,7 @@ function tell() {
   const a = answer(), offline = mine === "none" && !navigator.onLine, bad = f ? recent(f) : 0;
   if (mine) {
     say("up", a ? "Bitview is up" : offline ? "You are offline" : mine === "down" ? "Bitview is down" : "No answer");
-    say("mine", a ? bad ? `But ${some(bad)} failed in 24 hours.` : `It answered you in ${long(a.ms)}.` : offline ? "So this page can’t ask Bitview." : mine === "down" ? "It answered you with an error." : "Bitview didn’t answer you just now.");
+    say("mine", a ? bad ? `But ${some(bad)} failed on our side in 24 hours.` : `It answered you in ${long(a.ms)}.` : offline ? "So this page can’t ask Bitview." : mine === "down" ? "It answered you with an error." : "Bitview didn’t answer you just now.");
     say("yours", a ? `You waited ${long(a.ms)}.` : "No answer to time just now.");
   }
   if (!f) return;
@@ -110,14 +119,15 @@ const question = Promise.all([ask(), document.fonts.ready]).then(([a]) => {
 });
 
 [f] = await Promise.all([counted, document.fonts.ready]);
+if (!f?.ends) f = null; // The form before, still in the browser's cache for some minutes after both changed.
 tell();
 if (f) {
   const now = usual(f), ago = f.perSecond[0], n = Math.round(now), days = Object.entries(f.failed.days).map(([date, lost]) => ({ date, lost }));
   // -------------------------------------------------------------- up until now
   const year = days.slice(-ROW * 13), holes = year.filter((d) => d.lost !== null && d.lost > BAD);
   const last = holes[holes.length - 1];
-  say("lost", f.failed.month ? `In the last 30 days, ${share(f.failed.month).replace(" ", "\u00a0")} got no answer.` : "In the last 30 days, no failure was recorded.");
-  say("holes", holes.length ? `On ${holes.length === 1 ? "one of them" : `${holes.length} of them`} more than 1 question in 1,000 got no answer, and ${holes.length === 1 ? "its stone is" : "those stones are"} missing. ${last.date < f.change ? `All were before ${date(f.change)}, when our own test sites were still counted too. The old records don’t say which site failed.` : `The last was ${date(last.date)}.`}` : "A stone would be missing if more than 1 question in 1,000 had got no answer that day. None is.");
+  say("lost", f.ends.failed ? `In the last 30 full days, ${share(lostShare(f)).replace(" ", "\u00a0")} failed on our side.` : "In the last 30 full days, no failure was recorded.");
+  say("holes", holes.length ? `${holes.length === 1 ? "One is" : `${holes.length} are`} missing, because more than 1 question in 1,000 failed on our side that day. The last was ${date(last.date)}.` : "A stone would be missing if more than 1 question in 1,000 had failed on our side that day. None is.");
   // The orange cube stands on the day being read, the last one until another is touched, and the day's name rides above it, clear of the finger.
   const stones = stand(year, BAD), view = camera(TABLE.turn, TABLE.tilt), slider = /** @type {HTMLInputElement} */ ($("day"));
   const named = (/** @type {number} */ i, /** @type {"long" | "medium"} */ how) => new Intl.DateTimeFormat("en", { dateStyle: how, timeZone: "UTC" }).format(new Date(year[i].date));
@@ -129,15 +139,19 @@ if (f) {
   const read = (/** @type {number} */ i) => {
     const { lost } = year[i], part = i === stones.length - 1 && until;
     slider.max = String(stones.length - 1); slider.value = String(i);
-    $("read").innerHTML = `<b>${part || `On ${named(i, "long")}`},</b> ${lost === null ? "nothing was counted." : lost ? `${some(lost)} got no answer.` : "no failure was recorded."}`;
+    $("read").innerHTML = `<b>${part || `On ${named(i, "long")}`},</b> ${lost === null ? "nothing was counted." : lost ? `${some(lost)} failed on our side.` : "no failure was recorded."}`;
     slider.setAttribute("aria-valuetext", (part ? `${label(i)}: ` : "") + $("read").innerText); show();
   };
   picture($("days"), (c, on, tag) => {
-    const [wide, deep] = [13 + TRAY, ROW + TRAY], whole = on.w > $("uptime").clientWidth, { from, to } = whole ? { from: 10, to: on.w - 10 } : sides($("days"), on.w);
-    const p = fit(room([-TRAY, wide - 1].flatMap((x) => [-TRAY, deep - 1].flatMap((y) => [{ x, y, z: 0 }, { x, y, z: STONE - 1 }])), view), { from, to, low: on.h - 56, most: on.h - 84 });
+    const [wide, deep] = [13 + TRAY, ROW + TRAY], { from, to } = sides($("days"), on.w), foot = on.w < 600 ? 86 : 56; // on a phone the words about the missing stones need room of their own
+    const p = fit(room([-TRAY, wide - 1].flatMap((x) => [-TRAY, deep - 1].flatMap((y) => [{ x, y, z: 0 }, { x, y, z: STONE - 1 }])), view), { from, to, low: on.h - foot, most: on.h - foot - 28 });
     const spot = (/** @type {number} */ x, /** @type {number} */ y, z = 0) => { const [r, d] = view.at(x, y, z); return { x: p.ox + r * p.size, y: p.oy + d * p.size }; };
     // The tray's far edge runs up to its corner and down again: names stand above it.
     const [left, top, right] = [spot(-TRAY, deep), spot(wide, deep), spot(wide, -TRAY)], edge = (/** @type {number} */ x) => { const to = x < top.x ? left : right; return top.y + (to.y - top.y) * (x - top.x) / (to.x - top.x); };
+    if (last) { // under the tray's near edge
+      const words = tag(`missing: more than\n1 failure in 1,000,\nthe last ${date(last.date)}`, from, 0), near = spot(-TRAY, -TRAY), end = words.offsetLeft + words.offsetWidth;
+      words.style.top = `${left.y + (near.y - left.y) * (end - left.x) / (near.x - left.x) + 12}px`;
+    }
     const first = tag("a year ago", top.x + 6, top.y - 24), name = tag("", 0, 0);
     show = () => {
       const i = slider.valueAsNumber, { x, y } = stones[i], at = spot(x + .5, y + .5, STONE + 1), over = at.x < top.x;
@@ -158,40 +172,116 @@ if (f) {
 
   // -------------------------------------------------------------- used
   say("used", `Bitview gets ${many(now)} question${n <= 1 ? "" : "s"} a second. ${ago === null ? "" : many(now) === many(ago) ? "A year ago it was about the same." : `A year ago it was ${many(ago)}.`}`);
-  say("addresses", `On an average day the questions come from about ${rough(f.uniques.now)} internet addresses${f.uniques.yearAgo === null ? "" : `, and a year ago it was about ${rough(f.uniques.yearAgo)}`}. One person can use several, and many people can share one.`);
+  // Both histories on one line of months: a month without either stands in neither.
+  const months = f.perSecond.flatMap((n, i) => n === null || f.uniques[i] === null ? [] : [{ n, addresses: f.uniques[i] }]), people = months.map((m) => m.addresses), per = each(Math.max(...people), 20), before = f.uniques[0];
+  say("addresses", `The pale cubes in front are the internet addresses they came from, ${commas(per)} to a cube: about ${rough(people.at(-1))} on a typical day${before === null ? "" : `, and about ${rough(before)} a year ago`}. One person can use several, and many people can share one.`);
   picture($("towers"), (c, on, tag) => {
-    const { from, to } = sides($("towers"), on.w), all = towers(f.perSecond.filter((x) => x !== null), (on.h - 60) / (to - from)), r = room(all), p = fit(r, { from, to, low: on.h - 40, most: on.h - 50 });
+    const { from, to } = sides($("towers"), on.w), all = crowd(months.map((m) => m.n), people, per, (on.h - 60) / (to - from)), r = room(all), p = fit(r, { from, to, low: on.h - 40, most: on.h - 50 });
     draw(c, all, p, on);
-    const under = p.oy + r[3] * p.size + 10, first = room(all.filter((b) => b.y > Math.max(...all.map((x) => x.y)) - 1));
-    if (ago !== null) { line(c, from + 1, p.oy + first[3] * p.size + 8, under - 4); tag(`a year ago: ${many(ago)}`, from, under); }
-    tag(`now: ${many(now)}`, p.ox + r[2] * p.size, p.oy + r[3] * p.size + 10, "-100% 0");
+    const under = p.oy + r[3] * p.size + 10;
+    if (ago !== null) tag(`a year ago: ${many(ago)}`, from, under);
+    tag(`now: ${many(now)}`, p.ox + r[2] * p.size, under, "-100% 0");
+  });
+
+  // -------------------------------------------------------------- answered or not
+  const ends = ["answered", "gone", "odd", "left", "failed"].map((k) => f.ends[k] ?? 0), counts = thousand(ends).others, [gone, odd, left, lost_] = counts;
+  const answered = 1000 - counts.reduce((a, b) => a + b), heard = gone + odd;
+  const others = [
+    heard && `${[gone && `${gone} asked for something that isn’t there`, odd && `${odd} made no sense`].filter(Boolean).join(" and ")}: ${heard === 1 ? "that one" : `those ${commas(heard)}`} did get an answer, which says so.`,
+    left && `${commas(left)} left before ${left === 1 ? "its answer" : "theirs"} came.`,
+  ].filter(Boolean).join(" ");
+  say("got", answered === 1000 ? "All of 1,000 do." : `${commas(answered)} of 1,000 do.`);
+  say("others", `This is how 1,000 questions of the last 30 days went. ${others ? `Of the other ${commas(1000 - answered)}, ${others} ` : ""}${lost_ ? "Those we failed stand in glass." : ends[4] ? "Those we failed would stand in glass, but they are too few for one here." : "We failed none."}`);
+  picture($("sorted"), (c, on, tag) => {
+    const { from, to } = sides($("sorted"), on.w), frame = { from, to, low: on.h - 62, most: on.h - 70 };
+    // In a low picture the block is small: then the others stand further apart, so that no name runs into the next.
+    let step = 1 / 4, stood = thousand(ends, step), p = fit(room(stood.all), frame);
+    while ((stood.spots[1] - stood.spots[0]) * p.size < 82 && step < 1) { step += 1 / 20; stood = thousand(ends, step); p = fit(room(stood.all), frame); }
+    const { all, others, spots, low } = stood;
+    draw(c, all, p, on);
+    ["not there", "unclear", "left early", "our fault"].forEach((name, i) => tag(`${others[i]}\n${name}`, p.ox + spots[i] * p.size, p.oy + low * p.size + 8));
+  });
+
+  // -------------------------------------------------------------- round the clock
+  const [least, most] = [f.clock.least, f.clock.most], shift = Math.round(-new Date().getTimezoneOffset() / 60), hours = f.clock.hours.map((_, i) => f.clock.hours[((i - shift) % 24 + 24) % 24]), day = (/** @type {string} */ t) => new Intl.DateTimeFormat("en", { month: "long", day: "numeric" }).format(new Date(`${t}:00Z`)); // on the reader's clock, as the towers are
+  say("quiet", least[1] >= 1 ? `It hasn’t gone quiet since ${date(f.change)}.` : "Some hours are quiet.");
+  say("busiest", `The lowest has ${many(Math.min(...hours))}, the highest ${many(Math.max(...hours))}. In the middle stands the busiest hour since ${date(f.change)}, on ${day(most[0])}, with ${many(most[1])} a second. The quietest since then, on ${day(least[0])}, ${least[1] >= 1 ? "still " : ""}had ${many(least[1])}.`);
+  picture($("hours"), (c, on, tag) => {
+    const view = camera(TABLE.turn, TABLE.tilt), { from, to } = sides($("hours"), on.w), ring = clock(hours, most[1]), r = room(ring.all, view), p = fit(r, { from, to, low: on.h - 40, most: on.h - 112 });
+    draw(c, ring.all, p, { ...on, view });
+    const over = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z) => { const [a, b] = view.at(x, y, z); return [p.ox + a * p.size, p.oy + b * p.size]; };
+    tag("midnight", ...over(ring.spots[0].x - ring.foot / 2, ring.spots[0].y - ring.foot / 2, 0), "-50% 8px"); 
+    // The name of the busiest hour stands above the ring: its line comes down between two of the towers behind.
+    const [noon, top] = over(ring.spots[12].x + ring.foot / 2, ring.spots[12].y + ring.foot / 2, ring.tall[12]), gap = (over(ring.spots[12].x, ring.spots[12].y, 0)[0] + over(ring.spots[13].x, ring.spots[13].y, 0)[0]) / 2;
+    line(c, gap, top - 28, over(0, 0, ring.high)[1]); tag(`busiest hour: ${many(most[1])} a second`, gap, top - 51, "-50% 0"); tag("noon", Math.min(noon, gap - 26), top - 26, "-50% 0");
+  });
+
+  // -------------------------------------------------------------- sent
+  const chains = f.sent.bytes / f.sent.chain, size = (/** @type {number} */ b) => b >= 1e12 ? `${(b / 1e12).toFixed(1)} terabytes` : `${rough(b / 1e9)} gigabytes`;
+  say("times", `${chains < 1 ? `${rough(Math.max(1, chains * 100))} in 100 parts of` : `${chains < 9.95 ? chains.toFixed(1) : commas(Math.round(chains))} times`} the whole blockchain in 30 days.`);
+  say("weight", `Each cube is as much data as every Bitcoin block since 2009, ${commas(Math.round(f.sent.chain / 1e9))} gigabytes. Bitview sent ${size(f.sent.bytes)}. Of every 100 gigabytes, at least ${Math.floor(f.sent.copies / f.sent.bytes * 100)} came from copies that Cloudflare keeps nearer to whoever asks.`);
+  picture($("chains"), (c, on, tag) => { 
+    const { from, to } = sides($("chains"), on.w), all = heap(chains), p = fit(room(all), { from, to, low: on.h - 46, most: on.h - 84 }), last = all[all.length - 1], full = last.until ?? 1;
+    draw(c, all, p, on);
+    if (full < 1) {
+      const [x, y] = camera().at(last.x + (full + 1) / 2, last.y + .5, last.z + 1), X = p.ox + x * p.size, Y = p.oy + y * p.size;
+      line(c, X, Y - 34, Y); tag(`this one is ${Math.min(99, Math.max(1, Math.round(full * 100)))}% full`, X, Y - 58, "-20% 0");
+    }
+  });
+
+  // -------------------------------------------------------------- people or programs
+  const told = f.systems.top, silent = told.Unknown ?? 0, phones = (told.Android ?? 0) + (told.iOS ?? 0), asks = outOf([silent, f.systems.all - silent - phones, phones], 1000);
+  say("mostly", `${commas(asks[0])} of 1,000 don’t say.`);
+  say("silent", `This is how 1,000 questions of the last 30 days split. ${commas(asks[0])} don’t say what system they come from. A browser says it, so we take these for programs: wallets, scripts, robots. ${commas(asks[1])} say a computer and ${asks[2] || "fewer than one"} a phone or a tablet, but a program can say that too.`);
+  const [[robot, visits]] = Object.entries(f.bots.top).filter(([k]) => k), ROBOTS = /** @type {Record<string, string>} */ ({ "Search Engine Crawler": "search engines", "AI Crawler": "collectors of data for AI" });
+  say("robots", `About ${some(1 - (f.bots.top[""] ?? 0) / f.bots.all)} questions come from well-known robots, ${ROBOTS[robot] ?? robot} most of all (${commas(Math.round(visits / 30 / 1440))} a minute). Our two MCP addresses, made for AI programs, get about ${rough(f.mcp)} requests a day.`);
+  picture($("kinds-of"), (c, on, tag) => {
+    const { from, to } = sides($("kinds-of"), on.w), { all, at } = abreast(asks.map(block).filter((b) => b.length), 1.6), r = room(all), p = fit(r, { from, to, low: on.h - 66, most: on.h - 80 }), names = ["don’t say", "computers", "phones"].filter((_, i) => asks[i]), n = asks.filter(Boolean);
+    draw(c, all, p, on);
+    at.forEach(([a, b], i) => { const end = i === at.length - 1 && at.length > 1; tag(`${commas(n[i])}\n${names[i]}`, p.ox + (end ? b : a) * p.size, p.oy + r[3] * p.size + 10, end ? "-100% 0" : "0 0", end ? "end" : ""); });
   });
 
   // -------------------------------------------------------------- the second, sorted
   const REGIONS = new Intl.DisplayNames(["en"], { type: "region" }), region = (/** @type {string} */ k) => k === "T1" ? "Tor" : k === "XX" ? "Unknown" : REGIONS.of(k) ?? k;
-  const USES = /** @type {Record<string, string>} */ ({ address: "What an address holds", series: "Numbers for a chart", files: "Pictures and code for its pages", payment: "Whether a payment arrived", explorer: "A page of the Explorer", block: "What is in a block", fees: "Fees and waiting payments", cost: "What holders paid for their coins", price: "The price of a bitcoin", mining: "How mining is going", server: "Whether Bitview is up", pages: "Its other pages", studio: "A page of Studio", api: "Other numbers", agents: "Questions from AI assistants" });
-  const ROBOTS = /** @type {Record<string, string>} */ ({ "Search Engine Crawler": "Search engines", "AI Crawler": "AI data collectors", "Page Preview": "Link previews in chats", "Search Engine Optimization": "Search ranking tools", "AI Search": "AI search" });
-  /** The largest parts of the second, and the rest as one. Requests without a name (no known robot) are left out. */
+  const USES = /** @type {Record<string, string>} */ ({ address: "What an address holds", series: "Numbers for a chart", files: "Pictures and code for its pages", payment: "About a payment", explorer: "A page of the Explorer", block: "What is in a block", fees: "Fees and waiting payments", cost: "What holders paid for their coins", price: "The price of a bitcoin", mining: "How mining is going", server: "Whether Bitview is up", pages: "Its other pages", studio: "A page of Studio", api: "Other numbers", agents: "Questions from AI assistants" });
+  /** The largest parts of the second, and the rest as one. */
   const parts = (/** @type {Counts} */ { all, top }, /** @type {number} */ most, /** @type {string} */ rest, /** @type {(k: string) => string} */ name) => {
-    const some = Object.entries(top).filter(([k]) => k).slice(0, most - 1), left = all - (top[""] ?? 0) - some.reduce((t, [, v]) => t + v, 0), part = (/** @type {number} */ v) => v / all * now;
+    const some = Object.entries(top).slice(0, most - 1), left = all - some.reduce((t, [, v]) => t + v, 0), part = (/** @type {number} */ v) => v / all * now;
     return [...some.map(([k, v]) => ({ name: name(k), n: part(v) })), ...left ? [{ name: rest, n: part(left) }] : []];
   };
-  const list = (/** @type {string} */ id, /** @type {{ name: string, n: number }[]} */ rows, time = "second") => {
-    const piles = rows.map(({ name, n }) => {
-      const li = document.createElement("li"), a = document.createElement("span"), b = document.createElement("b"), pile = document.createElement("div"), all = block(Math.round(n));
-      a.textContent = name; b.textContent = `${n < .5 ? "under 1" : commas(Math.round(n))} a ${time}`; li.append(pile, a, b); /** @type {HTMLElement} */ ($(id).querySelector("ol")).append(li);
-      return { pile, all, r: room(all) };
-    }).filter((x) => x.all.length);
-    // One size for the whole list, as large as every pile's row allows, clear of the words beside it: the smallest is still seen to be cubes.
-    const unit = Math.min(16, ...piles.map(({ pile, r }) => Math.min((pile.clientHeight - 14) / (r[3] - r[1]), 132 / (r[2] - r[0]))));
-    for (const { pile, all, r } of piles) picture(pile, (c, on) => draw(c, all, { size: unit, ox: 4 - r[0] * unit, oy: on.h - 8 - r[3] * unit }, on));
-  };
-  list("uses", parts(f.uses, 9, "Everything else", (k) => USES[k] ?? k));
-  // They can be too few for a second to hold any: then it's a minute of them, and a cube is still one question.
-  const robots = parts(f.bots, 6, "Other known robots", (k) => ROBOTS[k] ?? k), minute = robots[1].n < 2;
-  say("known", `About ${Math.round((1 - (f.bots.top[""] ?? 0) / f.bots.all) * 100)} in 100 questions come from well-known robots.${minute ? " The numbers below are for a whole minute." : ""}`);
-  list("who", minute ? robots.map((x) => ({ ...x, n: x.n * 60 })) : robots, minute ? "minute" : "second");
-  list("where", parts(f.countries, 8, "Everywhere else", region));
+  /**
+   * Rows of cubes lying one behind the other, the first one furthest, each with its name and figure in the room behind it: the rows are set further apart until those fit and the picture is as high as its place.
+   * @param {string} id @param {{ name: string, n: number, to?: string }[]} rows `n`: its cubes, `to`: where its name leads @param {string} time what the figures are counted in, said once
+   */
+  const lanes = (id, rows, time) => picture($(id), (c, on, tag) => {
+    const { from, to } = sides($(id), on.w), counts = rows.map((x) => x.n), most = on.h - 86;
+    const stand = (/** @type {number} */ apart) => {
+      const set = lying(counts, (to - from) / 10, apart), r = room(set.rows.flat(), AISLE), p = fit(r, { from, to, low: on.h - 50, most });
+      return { set, p, fits: (AISLE.at(0, 0, set.high)[1] - AISLE.at(apart, 0, 0)[1]) * p.size >= 36 && (r[3] - r[1]) * p.size > most - 1 };
+    };
+    let apart = 1, { set, p, fits } = stand(apart);
+    while (!fits && apart < 40) { apart += .25; ({ set, p, fits } = stand(apart)); }
+    draw(c, set.rows.flat(), p, { ...on, view: AISLE });
+    rows.forEach(({ name, n, to }, i) => {
+      const [, y] = AISLE.at(set.rows[i][0].x + set.wide, set.rows[i][0].y + 1, Math.min(set.high, Math.ceil(n / set.wide)));
+      const words = tag(`${name}  ${n < .5 ? "under 1" : commas(Math.round(n))}${i ? "" : ` ${time}`}`, from, p.oy + y * p.size - 25);
+      if (to) words.replaceChildren(Object.assign(document.createElement("a"), { href: to, textContent: name }), words.textContent?.slice(name.length) ?? "");
+    });
+  });
+  const wants = parts(f.uses, 9, "Everything else", (k) => USES[k] ?? k), small = (/** @type {string} */ s) => s[0].toLowerCase() + s.slice(1);
+  say("wanted", `First ${small(wants[0].name)}, then ${small(wants[1].name)}.`);
+  lanes("wants", wants, "a second");
+  const lands = Object.entries(f.countries).map(([k, n]) => ({ name: k ? region(k) : "Everywhere else", n }));
+  say("first", `${lands[0].name} first, then ${lands[1].name}.`);
+  lanes("rows", lands, "a second");
+
+  // A page opened many times more often than the next one is told in words, and so is any before it: beside it the others would be too short to compare. These stand for an hour.
+  const NAMED = /** @type {Record<string, string>} */ ({ "": "The front page", explorer: "The Explorer", brk: "BRK, the software", dev: "Developers" }), hourly = Object.entries(f.pages.top).map(([k, v]) => ({ name: NAMED[k] ?? k[0].toUpperCase() + k.slice(1).replaceAll("-", " "), n: v / 30 / 24, to: `https://bitview.space/${k ? `${k}/` : ""}` }));
+  const cut = hourly.slice(0, 3).findLastIndex((p, i) => p.n > 4 * hourly[i + 1]?.n) + 1, doors = hourly.slice(cut).slice(0, 7), opened = f.pages.all / f.uses.all;
+  const pace = (/** @type {number} */ h) => { const [n, time] = h >= 3600 ? [Math.round(h / 3600), "second"] : [Math.round(h / 60), "minute"]; return n > 1 ? `${commas(n)} times a ${time}` : `about once a ${time}`; };
+  say("opened", `${opened < .1 ? `Most questions ask for numbers: only ${some(opened)} open a page. ` : ""}${cut ? `${new Intl.ListFormat("en").format(hourly.slice(0, cut).map((p, i) => `${p.name} ${i ? "" : "is opened "}${pace(p.n)}`))}. These are the seven opened most after them` : "These are the seven opened most"}, in an average hour, each with the pages inside it, robots included.`);
+  say("door", `${hourly[0].name} first, then ${hourly[1].name.replace(/^The /, "the ")}.`);
+  lanes("doors", doors, "an hour");
 
   // -------------------------------------------------------------- every kind of answer
   const { asked } = f;
@@ -199,7 +289,7 @@ if (f) {
   $("weeks").innerHTML = weeks(f.origin.weeks, date);
 } else {
   say("many", "The count didn’t load"); say("about", "Each cube is a question: what a bitcoin costs, what an address holds, if a payment arrived.");
-  for (const id of ["uptime", "traffic", "uses", "who", "where", "kinds"]) $(id).remove(); // nothing to show in them
+  for (const id of ["uptime", "ends", "traffic", "clock", "sent", "uses", "pages", "systems", "where", "kinds"]) $(id).remove(); // nothing to show in them
 }
 
 // ---------------------------------------------------------------- the second, and in front of it the visitor's own question
@@ -213,9 +303,9 @@ const again = picture($("second"), (c, on, tag) => {
     draw(c, all, fit(room(all), { from, to: from + (to - from) * Math.min(1, .66 + .34 * Math.log10(Math.max(1, now)) / 3), low: on.h - 46, most: on.h - 60 }), on);
   } else { const all = paint(block(1), answered ? "orange" : "glass"); draw(c, all, fit(room(all), { from, to: on.w, low: on.h - 46, most: 150 }), on); }
   tag(!mine || answered ? "This one is your question" : "This one was your question", from, on.h - 38, "0 0", "mine");
-});
+}, true);
 if (!mine) { say("mine", "Asking it now."); await question; again(); }
-await times;
+await times; await turn;
 document.documentElement.removeAttribute("data-drawing");
 
 // Until Bitview has answered it is asked again, every ten seconds while the page is seen, and at once when the browser is back online.

@@ -3,11 +3,13 @@
 figure { --fade: 0; }
 :root {
   color-scheme: light dark; --ground: light-dark(#e6e6e4, #1b1b1b); --ink: light-dark(#161513, #f4f3f0); --line: light-dark(#16151326, #f4f3f02e);
-  --side: max(24px, env(safe-area-inset-left), env(safe-area-inset-right)); --wide: min(100vw - 2 * var(--side), 620px);
+  /* What is read or touched keeps clear of each side of the glass on its own: a strip along one side takes nothing from the other. Pictures run on under it. */
+  --side: 24px; --left: max(var(--side), env(safe-area-inset-left)); --right: max(var(--side), env(safe-area-inset-right));
+  --wide: min(100vw - var(--left) - var(--right), 620px); --shift: calc((var(--right) - var(--left)) / 2); --across: calc(100vw + 2 * var(--side) - var(--left) - var(--right));
   background: var(--ground); color: var(--ink); font: 500 18px/1.42 Jost, sans-serif; -webkit-text-size-adjust: 100%; font-variant-numeric: tabular-nums;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
-body { overflow-x: clip; }
+body { overflow-x: clip; padding: 0 var(--right) 0 var(--left); }
 a { color: inherit; text-underline-offset: .15em; text-decoration-thickness: 1px; }
 header { width: var(--wide); margin: 0 auto; padding-top: 14px; }
 header a { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; font-weight: 600; font-size: 17px; text-decoration: none; }
@@ -20,43 +22,37 @@ p { text-wrap: pretty; } p + p { margin-top: 10px; }
 .big { font-size: 26px; line-height: 1.2; letter-spacing: -.008em; text-wrap: balance; }
 .top .big { font-size: 21px; line-height: 1.3; min-height: 1lh; margin-top: 4px; }
 /* A picture runs from one side of the screen to the other; its room is there before it is. */
-figure { position: relative; width: 100vw; margin-left: calc(50% - 50vw); height: var(--high); }
+figure { position: relative; width: 100vw; margin-left: calc(50% - 50vw + var(--shift)); height: var(--high); }
 /* Light and shadow end softly where a picture ends inside the page. */
 figure canvas { position: absolute; inset: 0; width: 100%; height: 100%; mask: linear-gradient(#000 calc(100% - 44px), #0000 calc(100% - 4px)); }
-figure span { position: absolute; font-size: 17px; line-height: 1.15; white-space: nowrap; }
-#read { position: absolute; left: calc(50% - var(--wide) / 2); bottom: 0; max-width: var(--wide); font-size: 17px; line-height: 1.25; min-height: 2lh; } #read b { font-weight: 600; }
-#day { position: absolute; inset: auto 24px 0; opacity: 0; pointer-events: none; } #days:has(:focus-visible) { outline: 2px solid; outline-offset: -2px; }
+figure span { position: absolute; font-size: 17px; line-height: 1.15; white-space: pre; }
+#read { position: absolute; left: calc(50% - var(--wide) / 2 - var(--shift)); bottom: 0; max-width: var(--wide); font-size: 17px; line-height: 1.25; min-height: 2lh; } #read b { font-weight: 600; }
+#day { position: absolute; inset: auto var(--right) 0 var(--left); opacity: 0; pointer-events: none; } #days:has(:focus-visible) { outline: 2px solid; outline-offset: -2px; }
 figure .mine { font-size: 23px; font-weight: 600; }
-#second { --high: min(99vw, 100svh - 300px, 640px); } #days { --high: min(88vw, 560px); margin: 0 0 18px calc(50% - 50vw); touch-action: pan-y; cursor: pointer; } #wait { --high: min(74vw, 440px); } #towers { --high: min(64vw, 560px); }
-#lost, #used { min-height: 2lh; } #known { min-height: 3lh; } #ten { min-height: 349px; } #weeks { min-height: 254px; } #yours { min-height: 1lh; } .say { min-height: 266px; } #speed .say { min-height: 246px; } #now .say { min-height: 118px; margin-top: 14px; }
-@media (max-width: 401px) { .say { min-height: 308px; } #speed .say { min-height: 246px; } #now .say { min-height: 118px; } }
-@media (min-width: 600px) { .say, #speed .say { min-height: 180px; } #known { min-height: 2lh; } #ten { min-height: 310px; } #now .say { min-height: 92px; } }
-.parts ol { list-style: none; margin-top: 18px; } .parts > p { margin-top: 12px; }
-.parts li { height: 84px; display: grid; grid-template-columns: 156px 1fr; column-gap: 10px; align-content: end; padding-bottom: 6px; box-sizing: border-box; } .parts li:first-child:not(#where *) { height: 168px; }
-.parts li { position: relative; isolation: isolate; } .parts li > div { position: absolute; inset: 0 auto 0 0; width: 166px; z-index: -1; } .parts li > :not(div) { grid-column: 2; } .parts canvas { position: absolute; inset: 0; width: 100%; height: 100%; mask: linear-gradient(90deg, #000 148px, #0000); }
-#uses ol { height: calc(10 * 84px); } #who ol { height: calc(7 * 84px); } #where ol { height: calc(8 * 84px); }
-.parts span { align-self: end; line-height: 1.2; } .parts b { font-weight: 500; font-size: 22px; line-height: 1.3; }
+#second { --high: min(.99 * var(--across), max(240px, 100svh - 300px), 640px); } #days { --high: calc(.88 * var(--across) + 30px); margin-bottom: 18px; touch-action: pan-y; cursor: pointer; } #wait { --high: min(.74 * var(--across), 440px); } #towers { --high: min(.64 * var(--across), 560px); }
+#sorted { --high: min(1.12 * var(--across), 640px); } #hours { --high: calc(min(.92 * var(--across), 560px) + 24px); } #chains { --high: calc(min(.66 * var(--across), 420px) + 24px); } #kinds-of { --high: min(.8 * var(--across), 480px); } #rows { --high: 620px; } #wants { --high: 690px; } #doors { --high: 550px; }
+#lost { min-height: 2lh; } #used { min-height: 3lh; } #ten { min-height: 349px; } #weeks { min-height: 254px; } #yours { min-height: 1lh; } .say { min-height: 266px; } #traffic .say { min-height: 308px; } #speed .say { min-height: 246px; } #systems .say { min-height: 334px; } #uses .say { min-height: 126px; } #now .say { min-height: 118px; margin-top: 14px; }
+@media (max-width: 401px) { #lost { min-height: 3lh; } .say { min-height: 308px; } #speed .say { min-height: 246px; } #systems .say { min-height: 384px; } #now .say { min-height: 118px; } }
+@media (min-width: 600px) { #days { --high: min(.88 * var(--across), 560px); } #rows { --high: 535px; } #wants { --high: 595px; } #doors { --high: 475px; } .say, #speed .say, #traffic .say { min-height: 180px; } #systems .say { min-height: 232px; } #used { min-height: 2lh; } #ten { min-height: 310px; } #now .say { min-height: 92px; } }
 #how p, #kinds > p { margin-top: 14px; }
 #kinds h3 { font: inherit; font-weight: 600; margin-top: 44px; } .table table { width: 100%; border-collapse: collapse; } .table td, .table th { font: inherit; font-size: 16px; line-height: 1.2; text-align: right; vertical-align: top; padding: 3.5px 0 4.5px 12px; border-top: 1px solid var(--line); }
 .table td:first-child, .table th:first-child { text-align: left; padding-left: 0; } .table th { white-space: nowrap; } .table th[colspan] { font-weight: 600; padding-top: 18px; border-top: 0; } .table { margin-top: 10px; } #every p { max-width: 760px; margin-top: 18px; } #every { padding-bottom: 48px; }
-footer { padding: 72px 0 calc(20px + env(safe-area-inset-bottom)); } #sign { width: 100%; margin: 0; --high: calc(min(27vw, 400px) + 50px); }
-@media (min-width: 1000px), (min-width: 640px) and (max-height: 700px) and (orientation: landscape) {
-  :root { --wide: min(100vw - 2 * var(--side), 1180px); font-size: 20px; }
+footer { padding: 72px 0 calc(20px + env(safe-area-inset-bottom)); } #sign { width: auto; margin: 0 calc(-1 * var(--right)) 0 calc(-1 * var(--left)); --high: calc(min(27vw, 400px) + 50px); }
+@media (min-width: 1000px), (min-width: 700px) and (max-height: 700px) and (orientation: landscape) {
+  :root { --wide: min(100vw - var(--left) - var(--right), 1180px); font-size: 20px; }
   h2 { font-size: 60px; } h1 { font-size: 76px; } .big { font-size: 34px; } .top .big { font-size: 28px; }
-  #now, #uptime, #speed, #traffic { display: grid; grid-template-columns: 1fr 380px; column-gap: 40px; align-items: end; padding-top: 130px; }
+  .seen { display: grid; grid-template-columns: 1fr 380px; column-gap: 40px; align-items: end; padding-top: 130px; }
   #now { padding-top: 10px; min-height: 0; } .top, h2 { grid-column: 1 / -1; }
-  #now figure, #uptime figure, #speed figure, #traffic figure { width: auto; margin-left: calc(var(--wide) / 2 - 50vw); }
-  figure { --fade: 230; } #sign { --fade: 0; } #second { --high: 540px; } #towers { --high: 560px; } #days { --high: 570px; --fade: 20; margin-bottom: 0; } #read { left: calc(50vw - var(--wide) / 2); }
-  #now, #uptime, #speed, #traffic { canvas { mask: linear-gradient(#000 calc(100% - 44px), #0000 calc(100% - 4px)), linear-gradient(90deg, #000 calc(100% - var(--fade) * 1px), #0000); mask-composite: intersect; } } #wait { --high: 440px; } .say { padding-bottom: 40px; }
-  #how p, #kinds > p, .table { max-width: 760px; } #known { min-height: 1lh; }
-  #lost { min-height: 3lh; } #yours { min-height: 2lh; } #used { min-height: 4lh; } #uptime .say { min-height: 400px; } #speed .say { min-height: 360px; } #traffic .say { min-height: 412px; }
-  .parts ol { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-rows: repeat(var(--rows), 84px); } .parts li:first-child:not(#where *) { grid-row: span 2; } #uses ol { --rows: 4; height: 336px; } #who ol, #where ol { --rows: 3; height: 252px; }
+  .seen figure { width: auto; margin-left: calc(var(--wide) / 2 - 50vw + var(--shift)); }
+  figure { --fade: 230; } #sign { --fade: 0; } #second { --high: 540px; } #towers { --high: 560px; } #days { --high: 570px; --fade: 20; margin-bottom: 0; } #read { left: calc(50vw - var(--wide) / 2 - var(--shift)); }
+  .seen { canvas { mask: linear-gradient(#000 calc(100% - 44px), #0000 calc(100% - 4px)), linear-gradient(90deg, #000 calc(100% - var(--fade) * 1px), #0000); mask-composite: intersect; } } #wait { --high: 440px; } #sorted { --high: 640px; } #hours { --high: 624px; } #chains, #kinds-of { --high: 460px; } #rows { --high: 565px; } #wants { --high: 625px; } #doors { --high: 505px; } .say { padding-bottom: 40px; }
+  #how p, #kinds > p, .table { max-width: 760px; }
+  #lost { min-height: 3lh; } #yours { min-height: 2lh; } #used { min-height: 4lh; } #uptime .say { min-height: 400px; } #speed .say { min-height: 360px; } #traffic .say { min-height: 442px; } #ends .say, #clock .say, #pages .say { min-height: 320px; } #sent .say, #where .say, #uses .say { min-height: 292px; } #systems .say { min-height: 442px; }
 }
 /* A phone on its side: heading, picture and words on one screen. */
-@media (max-height: 700px) and (min-width: 640px) and (orientation: landscape) {
+@media (max-height: 700px) and (min-width: 700px) and (orientation: landscape) {
   :root { font-size: 17px; } h2 { font-size: 40px; } h1 { font-size: 44px; } .big { font-size: 25px; } .top .big { font-size: 20px; margin-top: 0; }
-  #now, #uptime, #speed, #traffic { grid-template-columns: 1fr 300px; column-gap: 24px; padding-top: 56px; } #now { padding-top: 0; } header { padding-top: 4px; }
-  figure { --fade: 150; } #second { --high: 348px; } #towers { --high: 270px; } #days { --high: 400px; --fade: 20; } #wait { --high: 300px; } .say { padding-bottom: 16px; } #used { min-height: 3lh; }
-  #uses ol { --rows: 5; height: 420px; } #who ol { --rows: 4; height: 336px; } #where ol { --rows: 4; height: 336px; }
-  #now .say { min-height: 0; } #uptime .say { min-height: 309px; } #speed .say { min-height: 304px; } #traffic .say { min-height: 285px; }
+  .seen { grid-template-columns: 1fr 300px; column-gap: 24px; padding-top: 56px; } #now { padding-top: 0; } header { padding-top: 4px; }
+  figure { --fade: 150; } #second { --high: 348px; } #towers { --high: 270px; } #days { --high: 400px; --fade: 20; } #wait { --high: 300px; } #sorted, #hours { --high: 400px; } #chains, #kinds-of { --high: 300px; } #rows { --high: 485px; } #wants { --high: 540px; } #doors { --high: 430px; } .say { padding-bottom: 16px; } #used { min-height: 3lh; }
+  #now .say { min-height: 0; } #uptime .say { min-height: 309px; } #speed .say { min-height: 304px; } #traffic .say { min-height: 312px; } #ends .say, #clock .say, #pages .say { min-height: 276px; } #sent .say, #where .say, #uses .say { min-height: 252px; } #systems .say { min-height: 382px; }
 }

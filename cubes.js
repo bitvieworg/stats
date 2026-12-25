@@ -93,6 +93,10 @@ export function draw(c, cubes, { size, ox, oy }, { dark, w, h, view = VIEW }) {
       l.fill();
     }
     l.globalCompositeOperation = "source-in"; l.fillStyle = `rgb(${axis === 2 && !level ? paint.shadow : "60 14 2"})`; l.fillRect(0, 0, w, h);
+    if (axis === 2 && !level) { // on the ground it runs out before the picture ends: beyond may be a strip of plain ground that isn't the page's
+      const out = l.createLinearGradient(w - 64, 0, w, 0); for (const t of [0, .25, .5, .75, 1]) out.addColorStop(t, `rgb(0 0 0 / ${1 - t * t * (3 - 2 * t)})`);
+      l.globalCompositeOperation = "destination-in"; l.fillStyle = out; l.fillRect(0, 0, w, h);
+    }
     return s;
   };
   // The sunlit side throws a little of its orange on the ground before it.
@@ -110,11 +114,13 @@ export function draw(c, cubes, { size, ox, oy }, { dark, w, h, view = VIEW }) {
     const [p, q, r] = [at(a), at(u), at(v)];
     c.save(); c.transform(q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1], p[0], p[1]); inside(); c.restore();
   };
+  // On small cubes a shadow's soft edge is under a point wide: a few points of the sun draw the same one.
+  const few = size < 14 ? suns.filter((_, i) => i % 4 === 1) : suns;
   /** @type {Map<string, any>} */ const planes = new Map();
   const dim = (/** @type {number} */ axis, /** @type {number} */ level, /** @type {number[][]} */ points) => {
     if (!throwers.some(([lo, hi]) => axis === 2 ? hi[2] > level + .01 : lo[0] < level - .01)) return;
     const name = `${axis} ${level.toFixed(2)}`;
-    if (!planes.has(name)) planes.set(name, shade(axis, level, suns, .5));
+    if (!planes.has(name)) planes.set(name, shade(axis, level, few, .5, size < 14 ? 1 : 1.5));
     c.save(); c.beginPath(); trace(c, points); c.clip(); c.drawImage(planes.get(name), 0, 0, w, h); c.restore();
   };
   const gap = Math.max(.008, Math.min(.03, .28 / size)), round = .035;

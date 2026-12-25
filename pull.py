@@ -26,6 +26,7 @@ Per UTC day D, "final" meaning D ended over an hour ago:
                                                     hours, DIMENSIONS, origin times and routes (lookups
                                                     counted, the rest paged); newest first
   D final, inside the sampled window, "hosts" the public ones         -> skipped: a final day doesn't change
+  D final, inside the sampled window, no "pages"                      -> its page views per page pulled once
   D not final                                 -> its complete hours pulled for the public hosts, rewritten each run
   D inside the daily window (~1 year)         -> ZONE_ONLY rewritten each run; a day without "hosts" also gets its totals
                                                  and their breakdowns (MAPS) from there, for the whole zone
@@ -133,8 +134,12 @@ USES = {
     "cost": {"API urpd"}, "price": {"API oracle", "API prices", "API historical-price"},
     "fees": {"API fees", "API mempool", "API mempool-blocks"}, "mining": {"API mining", "API difficulty-adjustment"},
     "server": {"API server", "API health", "API version"}, "studio": {"Pages studio"}, "explorer": {"Pages explorer"},
+    "agents": {"Pages mcp"},  # besides every request to the MCP host: the same connection, and its page
     "files": {"Pages assets", "Pages modules"},  # a page loads them by itself: nobody opened them
 }
+# What came of a question, by its status; every other one is an answer.
+ENDS = {"gone": {"404", "410"}, "left": {"499"}}  # not there; the asker hung up first (Cloudflare's own code)
+LANDS = 7  # how many countries data/page.json names; the others are one
 TOP = 10  # how many of a breakdown's counts data/page.json holds; the rest is only in their sum
 # The fields of a day only the whole zone's daily rollups have.
 ZONE_ONLY = ("uniques", "ipClasses")
@@ -480,6 +485,19 @@ def public_hours(zone, where):
     return out
 
 
+def page_views(zone, route, day):
+    """How often each page of the public site was opened on `day`: page views (VIEW) by the first folder of their path, every page inside it
+    together, the front page under "". A folder no page view fell in has no entry. A page's scripts, fonts and pictures aren't in it."""
+    folders = [""] + sorted(route.public - route.api_roots)
+    rows = []
+    for i in range(0, len(folders), ALIASES):
+        chunk = folders[i:i + ALIASES]
+        r = zone.query(" ".join("p%d: %s(limit:1, filter:{date:\"%s\", clientRequestHTTPHost:\"%s\", %s, %s}){count avg{sampleInterval}}" % (
+            j, SAMPLED, day, ZONE, VIEW, path_filter([("in", ["/"])] if not x else [("in", [f"/{x}", f"/{x}/"]), ("like", f"/{x}/%")], "OR")) for j, x in enumerate(chunk)))
+        rows += [(x, n["count"], n["avg"]["sampleInterval"]) for j, x in enumerate(chunk) for n in r[f"p{j}"]]
+    return breakdown(rows)
+
+
 def public_day(zone, route, where, hours):
     """One final day's fields for the requests matching `where`: its totals summed from its `hours`, then its
     breakdowns, origin times and routes."""
@@ -692,9 +710,14 @@ def use_of(kind, route):
     return next((use for use, families in USES.items() if family in families), "api" if kind == "API" else "pages")
 
 
-def write_page(end, day):
-    """data/page.json as of `end`: all the page reads but the times in data/endpoints.json, from the days stored in data/ and the origin
-    times of the last `day`, {} when no server answered in it. Only sums over days; the README's Layout says what each one is."""
+def end_of(status):
+    """What came of a question with this status."""
+    return next((end for end, codes in ENDS.items() if status in codes), {"4": "odd", "5": "failed"}.get(status[0], "answered"))
+
+
+def write_page(end, day, chain):
+    """data/page.json as of `end`: all the page reads but the times in data/endpoints.json, from the days stored in data/, the origin
+    times of the last `day`, {} when no server answered in it, and the bytes of the whole block`chain`. Only sums and middle values over days; the README's Layout says what each one is."""
     through = stamp(end)
     stored = sorted((d, v) for p in DATA.glob("????-??.json") for d, v in json.loads(p.read_text()).items())
     full = [(d, v) for d, v in stored if d < through[:10] and v.get("requests")]
@@ -723,6 +746,14 @@ def write_page(end, day):
                 if kind == "API":
                     asked[route[route.index("/"):]] += n
 
+    # Page views by page. The MCP address is a page too: what isn't an opening of it is a call.
+    pages = sum((Counter(v["pages"]["counts"]) for v in month), Counter())
+    mcp = round((uses["agents"] - pages.pop("mcp", 0)) / 30)
+    # Each country on its own middle day: a burst of a day or two makes none of them large. The rest of the world the same way.
+    lands = {k: statistics.median(v["countries"]["counts"].get(k, 0) for v in month) for k in {k for v in month for k in v["countries"]["counts"]}}
+    lands = dict(sorted(lands.items(), key=lambda x: (-x[1], x[0]))[:LANDS])
+    lands[""] = statistics.median(sum(v["countries"]["counts"].values()) - sum(v["countries"]["counts"].get(k, 0) for k in lands) for v in month)
+
     def failed(parts):
         """The share of some status counts that are Bitview's or its tunnel's failure to answer, None without any."""
         n = sum((Counter(p) for p in parts), Counter())
@@ -734,6 +765,10 @@ def write_page(end, day):
     today, by_date = str((end - timedelta(hours=1)).date()), dict(stored)
     counts = {d: [by_date[d]["status"]["counts"]] if "status" in by_date.get(d, {}) else [] for d in (ago(today, n) for n in range(365, 0, -1))}
     counts[today] = [v["status"] for h, v in hours.items() if h[:10] == today and h < through and "status" in v]
+    ends = Counter()
+    for v in month:
+        for status, n in v["status"]["counts"].items():
+            ends[end_of(status)] += n
 
     change = next(d for d, v in stored if "hosts" in v)
     since = [(d, v["origin"]) for d, v in full if d >= change and "p50" in v.get("origin", {})]  # a day none of our servers answered has no times
@@ -741,16 +776,23 @@ def write_page(end, day):
     for d, v in since:
         weeks.setdefault((date.fromisoformat(d) - date.fromisoformat(change)).days // 7, []).append((d, v))
 
+    # Since the public hosts are counted apart: every hour.
+    public = [(d, v) for d, v in full if d >= change]
+    rates = {f"{d}T{h}": v["requests"] / 3600 for d, v in public for h, v in v["hours"].items()}
+    clock = [statistics.mean(v["hours"][f"{h:02}"]["requests"] / 3600 for v in month if f"{h:02}" in v["hours"]) for h in range(24)]
+    least, most = min(rates, key=rates.get), max(rates, key=rates.get)
     out = {
         "through": through, "change": change,
         "perSecond": [s and round(sum(v["requests"] for v in s) / 30 / 86400, 4) for s in stretches],
-        "uniques": {"now": addresses(month), "yearAgo": addresses(stretches[0])},
-        "failed": {"day": failed(v["status"] for v in recent if "status" in v), "month": failed(c for d in list(counts)[-30:] for c in counts[d]),
-                   "days": {d: failed(c) for d, c in counts.items()}},
+        "uniques": [addresses(s) for s in stretches],
+        "ends": dict(ends), "sent": {"bytes": sum(v["bytes"] for v in month), "copies": sum(v["cachedBytes"] for v in month), "chain": chain},
+        "clock": {"hours": [round(x, 2) for x in clock], "least": [least, round(rates[least], 2)], "most": [most, round(rates[most], 2)]},
+        "failed": {"day": failed(v["status"] for v in recent if "status" in v), "days": {d: failed(c) for d, c in counts.items()}},
         "origin": {p: day.get(p) for p in ("p50", "p95")} | {
             "weeks": {w[0][0]: {p: statistics.median(v[p] for _, v in w) for p in ("p50", "p95")} for w in weeks.values() if len(w) > 3}},
-        "uses": largest(uses), "bots": summed("bots"), "countries": summed("countries"),
+        "uses": largest(uses), "bots": summed("bots"), "countries": {k: round(n / 86400, 2) for k, n in lands.items()},
         "asked": [t for t, _ in asked.most_common(10)],
+        "pages": {"all": sum(v["pageViews"] for v in month), "top": dict(pages.most_common(TOP))}, "systems": summed("os"), "mcp": mcp,
     }
     # Written whole, then renamed into place; beside data/, which is committed even when this fails.
     tmp = REPO / "page.tmp"
@@ -933,6 +975,9 @@ def main():
             merge({str(day): public_day(zone, route, where, hours) | {"hours": {h: v for (_, h), v in hours.items()}, "hosts": hosts}})
             merge({str(day): {"wait": None}}, "endpoints/")  # refilled below, for these hosts
             print(f"{day}: public hosts", flush=True)
+        if day <= last and "pages" not in load(str(day)[:7])[str(day)]:
+            merge({str(day): {"pages": page_views(zone, route, day)}})
+            print(f"{day}: page views", flush=True)
         day -= timedelta(days=1)
 
     # Times per API template, a final day once: Cloudflare's wait for each day of the sampled window that has none, newest first,
@@ -973,9 +1018,9 @@ def main():
     (DATA / "now.json").write_text(json.dumps({"pulled": stamp(now.replace(second=0)), "through": stamp(end), "hosts": hosts, "tunnels": tunnels_now}) + "\n")
     # A fault here leaves the last page.json, whose "through" the page reads, and everything else goes out.
     try:
-        write_page(end, times.get("", {}))
+        write_page(end, times.get("", {}), int(fetch(f"{SITE}/api/series/block_size_cumulative/day1/latest")))
         whole = True
-    except Exception:
+    except (Exception, SystemExit):  # (fetch exits when it is refused)
         traceback.print_exc()
         whole = False
 
