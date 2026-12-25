@@ -63,7 +63,7 @@ picture($("sign"), (c, on) => { const all = sign(); draw(c, all, fit(room(all, S
 
 /** @typedef {{ all: number, top: Record<string, number> }} Counts the largest counts of a breakdown, and the sum of all of them */
 /** @typedef {{ through: string, change: string, perSecond: (number | null)[], uniques: { now: number, yearAgo: number | null }, failed: { day: number | null, month: number | null, days: Record<string, number | null> },
- *   origin: { p50: number, p95: number, weeks: Record<string, { p50: number, p95: number }> }, uses: Counts, bots: Counts, countries: Counts, asked: string[] }} Page data/page.json, as README describes it */
+ *   origin: { p50: number | null, p95: number | null, weeks: Record<string, { p50: number, p95: number }> }, uses: Counts, bots: Counts, countries: Counts, asked: string[] }} Page data/page.json, as README describes it */
 const [counted, times] = ["page", "endpoints"].map((name) => get(/** @type {"page" | "endpoints"} */ (name)).catch((e) => { console.error(e); return null; }));
 /** The count comes every hour. After a day without one the page stops saying "today", and says how far it goes. */
 const fresh = (/** @type {Page} */ f) => Date.now() - Date.parse(f.through) < 864e5;
@@ -91,7 +91,7 @@ function tell() {
   const now = usual(f), n = Math.round(now), average = `The average of ${fresh(f) ? "30 days" : `the 30 days to ${date(latest(f))}`}.`;
   say("many", now < .95 ? "Less than one question a second" : `${commas(n)} question${n === 1 ? "" : "s"} a second`);
   say("about", `${average} ${mine === "down" ? "They are glass now, because Bitview answered your question with an error." : mine === "none" ? "Yours is glass, because no answer reached you. That can be Bitview or your own connection." : "Each cube is a question: what a bitcoin costs, what an address holds, if a payment arrived."}`);
-  say("usual", `${a?.own && a.own < a.ms / 2 ? `Bitview itself worked on it for ${long(a.own)}, and the rest was the trip there and back. ` : ""}${fresh(f) ? "In the last 24 hours" : `On ${date(latest(f))}`}, half of our servers’ answers reached Cloudflare, the network between us and you, within ${Math.round(f.origin.p50)} milliseconds, and 95 in 100 within ${Math.round(f.origin.p95)}.`);
+  say("usual", `${a?.own && a.own < a.ms / 2 ? `Bitview itself worked on it for ${long(a.own)}, and the rest was the trip there and back. ` : ""}${f.origin.p50 === null ? "" : `${fresh(f) ? "In the last 24 hours" : `In the 24 hours to ${date(latest(f))}`}, half of our servers’ answers reached Cloudflare, the network between us and you, within ${Math.round(f.origin.p50)} milliseconds, and 95 in 100 within ${Math.round(/** @type {number} */ (f.origin.p95))}.`}`);
 }
 
 const question = Promise.all([ask(), document.fonts.ready]).then(([a]) => {
@@ -199,7 +199,7 @@ if (f) {
   $("weeks").innerHTML = weeks(f.origin.weeks, date);
 } else {
   say("many", "The count didn’t load"); say("about", "Each cube is a question: what a bitcoin costs, what an address holds, if a payment arrived.");
-  for (const id of ["lost", "used", "known", "ten"]) say(id, "The count didn’t load.");
+  for (const id of ["uptime", "traffic", "uses", "who", "where", "kinds"]) $(id).remove(); // nothing to show in them
 }
 
 // ---------------------------------------------------------------- the second, and in front of it the visitor's own question

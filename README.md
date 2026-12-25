@@ -114,12 +114,13 @@ turned off and deleted that day.
 **Layout.** `data/YYYY-MM.json` holds one line per day; a day's `hours` holds its hours, keyed `00` to `23`.
 `data/endpoints/YYYY-MM.json` holds each day's times per API template, `wait` and `work`, and `data/endpoints.json` what the page
 shows of them.
-`data/page.json` holds the other sums the page shows, made by the same run from the days above and nothing else, as of its
-`through`: requests in an average second over thirteen stretches of 30 full days, a twelfth of a year apart (`perSecond`);
-the middle day's unique IPs in the last and the first of them, days of a flood left out (`uniques`); the share of requests
-that got a 5xx, by day and over the last 30 days, today so far in both (`failed`); origin times of the last 24 hours and by
-week (`origin`); the last 30 days' requests by use, bot category and country, the ten largest of each and the sum of all
-(`uses`, `bots`, `countries`); and the ten API templates asked most (`asked`).
+`data/page.json` holds the other sums the page shows, made by the same run from the days above, as of its `through`:
+requests in an average second over thirteen stretches of 30 full days, a twelfth of a year apart (`perSecond`); the middle
+day's unique IPs in the last and the first of them, days of a flood left out (`uniques`); the share of requests that got a
+5xx, by day and over the last 30 days, today so far in both (`failed`); origin times of all requests of the last 24 hours,
+asked of Cloudflare as one, and by week those of its middle day (`origin`); the last 30 days' requests by use, bot category
+and country, the ten largest of each and the sum of all (`uses`, `bots`, `countries`); and the ten API templates asked most
+(`asked`).
 `data/now.json` says when the last pull ran, its last complete hour, the public hosts it counts (`hosts`), and the
 status of each tunnel carrying requests to Bitview, by the hosts its ingress serves, with `public` true when Bitview's
 home page names one of them; the others serve development hosts. The page doesn't read it: each visitor's browser asks

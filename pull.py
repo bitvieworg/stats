@@ -19,7 +19,7 @@ Each server reads its own log, over ssh, with this same file (read_log): a path 
 memory, and only counts per template, hour and time taken come back.
 
 Each run writes data/now.json: when it ran, the last complete hour, the public hosts, and the status of the tunnels
-serving the zone; and data/page.json, the sums the page shows, from the stored days.
+serving the zone; and data/page.json, the sums the page shows, from the stored days and the last 24 hours' origin times.
 
 Per UTC day D, "final" meaning D ended over an hour ago:
   D final, inside the sampled window, its "hosts" not the public ones -> pulled whole for the public hosts: totals,
@@ -491,16 +491,16 @@ def public_day(zone, route, where, hours):
     return fields
 
 
-def origin_times(zone, where, by):
+def origin_times(zone, where, by=""):
     """{key: {"p50", "p95", "sampleInterval"}}: how long Cloudflare waited for Bitview's servers, in ms, per `by` (date or
-    datetimeHour), from the sampled requests that went to them."""
+    datetimeHour; all together under "" without one), from the sampled requests that went to them."""
     rows = zone.query(
         "o: %s(limit:%d, filter:{%s, originResponseDurationMs_gt:0}){count avg{sampleInterval} "
-        "quantiles{originResponseDurationMsP50 originResponseDurationMsP95} dimensions{%s}}" % (SAMPLED, PAGE, where, by)
+        "quantiles{originResponseDurationMsP50 originResponseDurationMsP95} %s}" % (SAMPLED, PAGE, where, by and "dimensions{%s}" % by)
     )["o"]
     if len(rows) == PAGE:
         sys.exit(f"Cloudflare: origin times fill a whole page ({where})")
-    return {r["dimensions"][by]: {"p50": r["quantiles"]["originResponseDurationMsP50"], "p95": r["quantiles"]["originResponseDurationMsP95"],
+    return {by and r["dimensions"][by]: {"p50": r["quantiles"]["originResponseDurationMsP50"], "p95": r["quantiles"]["originResponseDurationMsP95"],
                                   "sampleInterval": round(r["avg"]["sampleInterval"], 2)} for r in rows}
 
 
@@ -692,9 +692,9 @@ def use_of(kind, route):
     return next((use for use, families in USES.items() if family in families), "api" if kind == "API" else "pages")
 
 
-def write_page(end):
-    """data/page.json as of `end`: all the page reads but the times in data/endpoints.json, from the days stored in data/. Only sums
-    over days; the README's Layout says what each one is."""
+def write_page(end, day):
+    """data/page.json as of `end`: all the page reads but the times in data/endpoints.json, from the days stored in data/ and the origin
+    times of the last `day`, {} when no server answered in it. Only sums over days; the README's Layout says what each one is."""
     through = stamp(end)
     stored = sorted((d, v) for p in DATA.glob("????-??.json") for d, v in json.loads(p.read_text()).items())
     full = [(d, v) for d, v in stored if d < through[:10] and v.get("requests")]
@@ -735,11 +735,8 @@ def write_page(end):
     counts = {d: [by_date[d]["status"]["counts"]] if "status" in by_date.get(d, {}) else [] for d in (ago(today, n) for n in range(365, 0, -1))}
     counts[today] = [v["status"] for h, v in hours.items() if h[:10] == today and h < through and "status" in v]
 
-    # An hour or a day in which none of our servers answered has no times: the middle one is that of the others, None without any.
-    timed = lambda v: "p50" in v.get("origin", {})
-    times = lambda rows: {p: statistics.median([v["origin"][p] for v in rows if timed(v)] or [None]) for p in ("p50", "p95")}
     change = next(d for d, v in stored if "hosts" in v)
-    since = [(d, v) for d, v in full if d >= change and timed(v)]
+    since = [(d, v["origin"]) for d, v in full if d >= change and "p50" in v.get("origin", {})]  # a day none of our servers answered has no times
     weeks = {}
     for d, v in since:
         weeks.setdefault((date.fromisoformat(d) - date.fromisoformat(change)).days // 7, []).append((d, v))
@@ -750,7 +747,8 @@ def write_page(end):
         "uniques": {"now": addresses(month), "yearAgo": addresses(stretches[0])},
         "failed": {"day": failed(v["status"] for v in recent if "status" in v), "month": failed(c for d in list(counts)[-30:] for c in counts[d]),
                    "days": {d: failed(c) for d, c in counts.items()}},
-        "origin": {**times(recent), "weeks": {w[0][0]: times([v for _, v in w]) for w in weeks.values() if len(w) > 3}},
+        "origin": {p: day.get(p) for p in ("p50", "p95")} | {
+            "weeks": {w[0][0]: {p: statistics.median(v[p] for _, v in w) for p in ("p50", "p95")} for w in weeks.values() if len(w) > 3}},
         "uses": largest(uses), "bots": summed("bots"), "countries": summed("countries"),
         "asked": [t for t, _ in asked.most_common(10)],
     }
@@ -967,12 +965,15 @@ def main():
         merge({str(day): rules.get(str(day), empty)})
         day += timedelta(days=1)
 
+    # Asked over the whole 24 hours: the middle of its hours' medians isn't the median of its answers (122 ms for 40 on 12-04).
+    times = origin_times(zone, f'datetime_geq:"{stamp(end - timedelta(days=1))}", datetime_lt:"{stamp(end)}", {public}')
+
     months = sorted(p.stem for p in DATA.glob("????-??.json"))
     (DATA / "index.json").write_text(json.dumps({"months": months}) + "\n")
     (DATA / "now.json").write_text(json.dumps({"pulled": stamp(now.replace(second=0)), "through": stamp(end), "hosts": hosts, "tunnels": tunnels_now}) + "\n")
     # A fault here leaves the last page.json, whose "through" the page reads, and everything else goes out.
     try:
-        write_page(end)
+        write_page(end, times.get("", {}))
         whole = True
     except Exception:
         traceback.print_exc()
