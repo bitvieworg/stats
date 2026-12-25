@@ -6,13 +6,16 @@
 <title>Status · Bitview</title>
 <meta name="description" content="Whether Bitview is up right now, how fast it answers and how much it is used, drawn as one second of questions.">
 <meta name="color-scheme" content="light dark">
+<script>
+// Asked before anything else loads, so that the connection to Bitview is open when the question that is timed leaves: ask.js.
+window.opening = fetch("https://bitview.space/health", { cache: "no-store", signal: AbortSignal.timeout(15000) }); window.opening.catch(() => {});
+</script>
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6e6e4">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b">
 <link rel="icon" type="image/svg+xml" href="mark.svg">
 <link rel="preload" href="fonts/jost-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/jost-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="page.css">
-<link rel="preconnect" href="https://bitview.space" crossorigin>
 <link rel="preload" href="data/page.json" as="fetch" crossorigin>
 <link rel="modulepreload" href="cubes.js"><link rel="modulepreload" href="pictures.js"><link rel="modulepreload" href="answers.js"><link rel="modulepreload" href="ask.js"><link rel="modulepreload" href="read.js">
 <script type="module" src="page.js"></script>
