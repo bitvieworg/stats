@@ -70,16 +70,14 @@ export function clock(hours, most) {
 }
 /** So many of something, whole ones and the begun one. @param {number} n */
 export const heap = (n) => n > 60 ? block(whole(n)) : tower(Math.max(1, Math.ceil(n)), Math.ceil(Math.cbrt(n))).map((b, i) => ({ ...b, kind: /** @type {const} */ ("pale"), until: Math.min(1, n - i) }));
-/** Where one stands to read rows that lie across the picture: nearly in front of them, and looking down. */
-export const AISLE = camera(82, 30);
-/** Rows lying one behind the other, the first one furthest, as thick as it takes for the longest to be at most `long` cubes. @param {number[]} counts @param {number} long @param {number} apart */
-export function lying(counts, long, apart) {
-  let wide = 1, high = 1; while (Math.max(...counts) / wide / high > Math.max(1, long)) wide > high ? high++ : wide++;
-  return { wide, high, rows: counts.map((n, i) => {
-    const back = (counts.length - 1 - i) * (wide + apart), left = back / Math.tan(82 * Math.PI / 180); // all begin at the picture's left
-    return Array.from({ length: whole(n) }, (_, k) => ({ x: back + k % wide, y: left - Math.floor(k / wide / high), z: Math.floor(k / wide) % high }));
-  }) };
-}
+/** Where one stands to read rows that lie across the picture: right in front of them, so that they are level, and looking down. */
+const LEAN = .3;
+export const AISLE = camera(90, 30, LEAN);
+/** Rows lying one behind the other, the first one furthest, all from the picture's left: `wide` cubes deep and `high` tall, and `step` cubes from one row to the next. @param {number[]} counts @param {number} wide @param {number} high @param {number} step */
+export const lying = (counts, wide, high, step) => counts.map((n, i) => {
+  const back = (counts.length - 1 - i) * step;
+  return Array.from({ length: whole(n) }, (_, k) => ({ x: back + k % wide, y: back * LEAN - Math.floor(k / wide / high), z: Math.floor(k / wide) % high }));
+});
 /** How many days lie in a row: four weeks. */
 export const ROW = 28;
 /** Where one stands to read the year: higher than elsewhere, so that a day is large enough to see and to touch. */

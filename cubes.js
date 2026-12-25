@@ -7,8 +7,8 @@
 /** @typedef {{ size: number, ox: number, oy: number }} Place where [0, 0, 0] is on the canvas, and how long a cube's edge is, in points */
 
 const radians = (/** @type {number} */ degrees) => degrees * Math.PI / 180;
-/** The view and its light. `turn`: how far the camera has walked round; `tilt`: how far it looks down. */
-export function camera(turn = 50, tilt = 25) {
+/** The view and its light. `turn`: how far the camera has walked round; `tilt`: how far it looks down; `lean`: how far to the right what is one cube further away is drawn, so that cubes seen from in front show an end too. */
+export function camera(turn = 50, tilt = 25, lean = 0) {
   const [st, ct, se, ce] = [Math.sin(radians(turn)), Math.cos(radians(turn)), Math.sin(radians(tilt)), Math.cos(radians(tilt))];
   /** A direction from the picture's left: how far behind it, how high. @returns {Point} */
   const from = (/** @type {number} */ behind, /** @type {number} */ high) => {
@@ -18,7 +18,7 @@ export function camera(turn = 50, tilt = 25) {
   return {
     from,
     /** Where a point lands, in cubes from [0, 0, 0]: right, down. @returns {[number, number]} */
-    at: (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z) => [x * ct - y * st, -(x * st * se + y * ct * se + z * ce)],
+    at: (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z) => [x * (ct + lean) - y * st, -(x * st * se + y * ct * se + z * ce)],
     /** How near a cube is to the eye: further ones are drawn first. */
     near: (/** @type {Cube} */ { x, y, z }) => -x * st * ce - y * ct * ce + z * se,
   };

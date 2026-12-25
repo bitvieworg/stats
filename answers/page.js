@@ -1,5 +1,5 @@
 // @ts-check
-// Every kind of answer, from the file the Stats page takes its ten from.
+// Every kind of answer, from the file the Status page takes its ten from.
 import { every } from "../answers.js";
 import { get } from "../read.js";
 

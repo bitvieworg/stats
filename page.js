@@ -250,21 +250,18 @@ if (f) {
     return [...some.map(([k, v]) => ({ name: name(k), n: part(v) })), ...left ? [{ name: rest, n: part(left) }] : []];
   };
   /**
-   * Rows of cubes lying one behind the other, the first one furthest, each with its name and figure in the room behind it: the rows are set further apart until those fit and the picture is as high as its place.
+   * Rows of cubes lying one behind the other, the first one furthest, each with its name and figure above it. The longest is as long as the words are wide, and as thick as leaves the names their room.
    * @param {string} id @param {{ name: string, n: number, to?: string }[]} rows `n`: its cubes, `to`: where its name leads @param {string} time what the figures are counted in, said once
    */
   const lanes = (id, rows, time) => picture($(id), (c, on, tag) => {
-    const { from, to } = sides($(id), on.w), counts = rows.map((x) => x.n), most = on.h - 86;
-    const stand = (/** @type {number} */ apart) => {
-      const set = lying(counts, (to - from) / 10, apart), r = room(set.rows.flat(), AISLE), p = fit(r, { from, to, low: on.h - 50, most });
-      return { set, p, fits: (AISLE.at(0, 0, set.high)[1] - AISLE.at(apart, 0, 0)[1]) * p.size >= 36 && (r[3] - r[1]) * p.size > most - 1 };
-    };
-    let apart = 1, { set, p, fits } = stand(apart);
-    while (!fits && apart < 40) { apart += .25; ({ set, p, fits } = stand(apart)); }
-    draw(c, set.rows.flat(), p, { ...on, view: AISLE });
+    const { from, to } = sides($(id), on.w), counts = rows.map((x) => x.n), step = Math.floor((on.h - 46) / rows.length), most = step - 36;
+    const lie = (/** @type {number} */ wide, /** @type {number} */ high) => { const r = room(lying([Math.max(...counts)], wide, high, 0)[0], AISLE); return { wide, high, r, tall: (r[3] - r[1]) * (to - from) / (r[2] - r[0]) }; };
+    let set = lie(1, 1);
+    for (let next = set; next.tall <= most; next = set.wide > set.high ? lie(set.wide, set.high + 1) : lie(set.wide + 1, set.high)) set = next;
+    const p = fit(set.r, { from, to, low: step * rows.length, most }), away = -AISLE.at(1, 0, 0)[1] * p.size, tall = (set.r[3] - set.r[1]) * p.size;
+    draw(c, lying(counts, set.wide, set.high, step / away).flat(), p, { ...on, view: AISLE });
     rows.forEach(({ name, n, to }, i) => {
-      const [, y] = AISLE.at(set.rows[i][0].x + set.wide, set.rows[i][0].y + 1, Math.min(set.high, Math.ceil(n / set.wide)));
-      const words = tag(`${name}  ${n < .5 ? "under 1" : commas(Math.round(n))}${i ? "" : ` ${time}`}`, from, p.oy + y * p.size - 25);
+      const words = tag(`${name}  ${n < .5 ? "under 1" : commas(Math.round(n))}${i ? "" : ` ${time}`}`, from, step * (i + 1) - tall - 25);
       if (to) words.replaceChildren(Object.assign(document.createElement("a"), { href: to, textContent: name }), words.textContent?.slice(name.length) ?? "");
     });
   });
