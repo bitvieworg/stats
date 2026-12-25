@@ -832,7 +832,7 @@ def kept(days):
 
 
 def readme_inventory(inv):
-    """The README's inventory table, from the same data the page reads."""
+    """The README's inventory table, from data/inventory.json's own data."""
     lines = ["| What Cloudflare records | Here | How or why | Cloudflare keeps it | Fields |", "|---|---|---|---|---|"]
     for r in inv["policy"]:
         fields = ", ".join(f"`{f}`" for f in r["fields"]) if r["what"] != POLICY[-1][0] else f"{len(r['fields'])} more, in `data/inventory.json`"
@@ -846,7 +846,7 @@ def readme_inventory(inv):
 
 
 def write_inventory(inv):
-    """data/inventory.json for the page, and the same table between the README's markers."""
+    """data/inventory.json, and the same table between the README's markers."""
     (DATA / "inventory.json").write_text(json.dumps(inv, separators=(",", ":")) + "\n")
     readme = (REPO / "README.md").read_text()
     start, end = readme.index(INVENTORY_START) + len(INVENTORY_START), readme.index(INVENTORY_END)

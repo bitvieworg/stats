@@ -122,7 +122,8 @@ week (`origin`); the last 30 days' requests by use, bot category and country, th
 (`uses`, `bots`, `countries`); and the ten API templates asked most (`asked`).
 `data/now.json` says when the last pull ran, its last complete hour, the public hosts it counts (`hosts`), and the
 status of each tunnel carrying requests to Bitview, by the hosts its ingress serves, with `public` true when Bitview's
-home page names one of them. Only public tunnels count toward the page's check; the others serve development hosts.
+home page names one of them; the others serve development hosts. The page doesn't read it: each visitor's browser asks
+Bitview itself whether it is up.
 
 **Exact or estimated.** Each breakdown is stored as `{"counts": {...}, "sampleInterval": N}`, and each day, hour,
 origin time and endpoint wait counting the public hosts carries its own `sampleInterval`. Only Cloudflare's sampled data tells hosts

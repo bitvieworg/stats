@@ -1,34 +1,64 @@
 <!doctype html>
-<html lang="en" class="loading">
+<html lang="en" data-drawing>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Bitview usage</title>
-<meta name="description" content="How much Bitview is used, by whom and for what, and whether it is up, counted from Cloudflare's records without tracking anyone, with its history.">
+<title>Is Bitview up, fast and used?</title>
+<meta name="description" content="Whether Bitview is up right now, how fast it answers and how much it is used, drawn as one second of questions.">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="oklch(98.6% 0.003 264)">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="oklch(16% 0.007 265)">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6e6e4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1b1b1b">
 <link rel="icon" type="image/svg+xml" href="mark.svg">
-<link rel="preload" href="fonts/abhaya-libre-800.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<link rel="preload" href="fonts/jost-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jost-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+<link rel="preconnect" href="https://bitview.space" crossorigin>
+<link rel="preload" href="data/page.json" as="fetch" crossorigin>
+<link rel="modulepreload" href="cubes.js"><link rel="modulepreload" href="pictures.js"><link rel="modulepreload" href="answers.js"><link rel="modulepreload" href="ask.js"><link rel="modulepreload" href="read.js">
+<script type="module" src="page.js"></script>
 </head>
 <body>
+<header><a href="https://bitview.space/"><img src="mark.svg" width="19" height="22" alt="">Bitview</a></header>
 <main>
-  <header><a href="https://bitview.space"><img src="mark.svg" alt="" width="17" height="20">Bitview<small>Bitcoin data</small></a><button id="status" type="button" aria-expanded="false" aria-controls="checks"></button></header>
-  <div class="num" id="checks" hidden></div>
-  <div class="hero" id="hero"></div>
-  <section id="traffic"></section>
-  <section id="uptime"></section>
-  <section id="up" class="duo"></section>
-  <section id="speed"></section>
-  <section id="uses"></section>
-  <section id="who"></section>
-  <section id="where"></section>
-  <section id="rest"></section>
-  <section id="how" class="methods"></section>
-  <footer id="foot"></footer>
+<section id="now">
+  <div class="top" aria-live="polite"><h1 id="up">Is Bitview up?</h1><p class="big" id="mine"></p></div>
+  <figure id="second"></figure>
+  <div class="say"><p class="big" id="many">One second of Bitview</p><p id="about">The average of 30 days. Each cube is a question: what a bitcoin costs, what an address holds, if a payment arrived.</p></div>
+</section>
+<section id="uptime">
+  <h2>Was it always up?</h2>
+  <figure id="days"><p id="read" aria-hidden="true"></p><input type="range" id="day" min="0" max="0" value="0" aria-label="A day of the past year"></figure>
+  <div class="say"><p class="big" id="lost"></p><p>Each stone is a day of the past year. <span id="holes"></span> Slide along the stones to see how each day went.</p></div>
+</section>
+<section id="speed">
+  <h2>Is it fast?</h2>
+  <figure id="wait"></figure>
+  <div class="say"><p class="big" id="yours"></p><p>Each stone is a tenth of a second, and the orange part is your wait. <span id="usual"></span></p></div>
+</section>
+<section id="traffic">
+  <h2>Is it used?</h2>
+  <figure id="towers"></figure>
+  <div class="say"><p class="big" id="used"></p><p>One tower for each month. Its cubes are the questions of an average second. <span id="addresses"></span></p></div>
+</section>
+<section id="uses" class="parts"><h2>What they want to know</h2><p>The cubes from the top of the page, sorted by what was asked.</p><ol></ol></section>
+<section id="who" class="parts"><h2>Which robots ask</h2><p id="known"></p><ol></ol></section>
+<section id="where" class="parts"><h2>Where they ask from</h2><p>Many questions come from programs on servers, so these are often the countries of the servers.</p><ol></ol></section>
+<section id="how">
+  <h2>How it’s counted</h2>
+  <p>Cloudflare, the network between Bitview and its visitors, counts the questions and passes on the totals. On busy days it counts a part of them and works out the rest. This page shows only totals, never who asked.</p>
+  <p>A question is anything asked of bitview.space, this page or our connection for AI (MCP): a number, a page, a picture. Questions a second are an average of the last 30 full days. Your own browser checks whether Bitview is up, and times your answer, when you open this page.</p>
+  <p>Until October 31, 2026, our test sites were counted too, so the towers before then may be a little too high. From December 14 to 21, 2026, visits came from an unusual number of internet addresses, over a million in one day. The days with the most are left out of the count of addresses. Their questions do count, as they hardly change the average. Addresses are still counted with our test sites.</p>
+  <p>You can <a href="https://github.com/bitvieworg/stats">download the numbers of every day</a>.</p>
+</section>
+<section id="kinds">
+  <h2>How long answers take</h2>
+  <p>For those who build on Bitview: the ten kinds of answer asked for most. The first number is how long Bitview works on a typical one. The second adds the trip to Cloudflare and back.</p>
+  <div class="table" id="ten"></div>
+  <p><a href="answers/">Every kind of answer</a></p>
+  <h3>All answers from our servers, week by week, in milliseconds, with the trip to Cloudflare and back</h3>
+  <div class="table" id="weeks"></div>
+</section>
 </main>
+<footer><figure id="sign" role="img" aria-label="BITVIEW"></figure></footer>
 </body>
 </html>
