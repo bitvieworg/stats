@@ -735,10 +735,11 @@ def write_page(end):
     counts = {d: [by_date[d]["status"]["counts"]] if "status" in by_date.get(d, {}) else [] for d in (ago(today, n) for n in range(365, 0, -1))}
     counts[today] = [v["status"] for h, v in hours.items() if h[:10] == today and h < through and "status" in v]
 
-    typical = lambda rows, p: statistics.median(v["origin"][p] for v in rows if "origin" in v)
-    times = lambda rows: {"p50": typical(rows, "p50"), "p95": typical(rows, "p95")}
+    # An hour or a day in which none of our servers answered has no times: the middle one is that of the others, None without any.
+    timed = lambda v: "p50" in v.get("origin", {})
+    times = lambda rows: {p: statistics.median([v["origin"][p] for v in rows if timed(v)] or [None]) for p in ("p50", "p95")}
     change = next(d for d, v in stored if "hosts" in v)
-    since = [(d, v) for d, v in full if d >= change and "origin" in v]
+    since = [(d, v) for d, v in full if d >= change and timed(v)]
     weeks = {}
     for d, v in since:
         weeks.setdefault((date.fromisoformat(d) - date.fromisoformat(change)).days // 7, []).append((d, v))
@@ -747,13 +748,16 @@ def write_page(end):
         "through": through, "change": change,
         "perSecond": [s and round(sum(v["requests"] for v in s) / 30 / 86400, 4) for s in stretches],
         "uniques": {"now": addresses(month), "yearAgo": addresses(stretches[0])},
-        "failed": {"day": failed(v["status"] for v in recent if "status" in v), "month": failed(c for d in list(counts)[-31:-1] for c in counts[d]),
+        "failed": {"day": failed(v["status"] for v in recent if "status" in v), "month": failed(c for d in list(counts)[-30:] for c in counts[d]),
                    "days": {d: failed(c) for d, c in counts.items()}},
         "origin": {**times(recent), "weeks": {w[0][0]: times([v for _, v in w]) for w in weeks.values() if len(w) > 3}},
         "uses": largest(uses), "bots": summed("bots"), "countries": summed("countries"),
         "asked": [t for t, _ in asked.most_common(10)],
     }
-    (DATA / "page.json").write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n")
+    # Written whole, then renamed into place; beside data/, which is committed even when this fails.
+    tmp = REPO / "page.tmp"
+    tmp.write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n")
+    tmp.replace(DATA / "page.json")
 
 
 def firewall(zone, start, end, public):
