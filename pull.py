@@ -19,7 +19,7 @@ Each server reads its own log, over ssh, with this same file (read_log): a path 
 memory, and only counts per template, hour and time taken come back.
 
 Each run writes data/now.json: when it ran, the last complete hour, the public hosts, and the status of the tunnels
-serving the zone.
+serving the zone; and data/page.json, the sums the page shows, from the stored days.
 
 Per UTC day D, "final" meaning D ended over an hour ago:
   D final, inside the sampled window, its "hosts" not the public ones -> pulled whole for the public hosts: totals,
@@ -40,9 +40,10 @@ Per UTC day D, "final" meaning D ended over an hour ago:
   run stops midway (error, Mac asleep)        -> each day is saved as soon as it's pulled; the next run commits it
   origin moved (code landed elsewhere)        -> the data commits are rebased onto it, then pushed
   push fails (offline)                        -> the commit stays local and goes out with the next run's push
+  data/page.json can't be written             -> the last one stays, the rest is pushed, then exit non-zero with the error
   Cloudflare or network error                 -> exit non-zero with the message (launchd's log)
 """
-import json, math, re, statistics, subprocess, sys, urllib.request
+import json, math, re, statistics, subprocess, sys, traceback, urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -126,6 +127,15 @@ MAPS = {
     "tls": ("clientSSLMap", "clientSSLProtocol", "requests"),
     "ipClasses": ("ipClassMap", "ipType", "requests"),
 }
+# What a route family is asked for, for data/page.json: a family is its kind and first folder. Families not here are "api" or "pages".
+USES = {
+    "address": {"API address"}, "series": {"API series"}, "payment": {"API tx"}, "block": {"API block", "API blocks", "API block-height"},
+    "cost": {"API urpd"}, "price": {"API oracle", "API prices", "API historical-price"},
+    "fees": {"API fees", "API mempool", "API mempool-blocks"}, "mining": {"API mining", "API difficulty-adjustment"},
+    "server": {"API server", "API health", "API version"}, "studio": {"Pages studio"}, "explorer": {"Pages explorer"},
+    "files": {"Pages assets", "Pages modules"},  # a page loads them by itself: nobody opened them
+}
+TOP = 10  # how many of a breakdown's counts data/page.json holds; the rest is only in their sum
 # The fields of a day only the whole zone's daily rollups have.
 ZONE_ONLY = ("uniques", "ipClasses")
 # A page view as the daily rollups count it: an HTML answer with status 200 (11-28: 550,307 against their 549,981).
@@ -670,6 +680,82 @@ def write_endpoints(about):
     (DATA / "endpoints.json").write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
+def use_of(kind, route):
+    """The USES entry a stored route falls under: by its family, its kind and first folder, `/api/` and `/api/v1/` left out."""
+    segs = route.split("/")[1:]
+    if kind == "MCP":
+        return "agents"
+    if kind == "API":
+        segs = segs[1:] if segs[0] == "api" else segs
+        segs = segs[1:] if segs[:1] == ["v1"] else segs
+    family = f"{kind} {segs[0] if segs else ''}"
+    return next((use for use, families in USES.items() if family in families), "api" if kind == "API" else "pages")
+
+
+def write_page(end):
+    """data/page.json as of `end`: all the page reads but the times in data/endpoints.json, from the days stored in data/. Only sums
+    over days; the README's Layout says what each one is."""
+    through = stamp(end)
+    stored = sorted((d, v) for p in DATA.glob("????-??.json") for d, v in json.loads(p.read_text()).items())
+    full = [(d, v) for d, v in stored if d < through[:10] and v.get("requests")]
+    ago = lambda day, n: str(date.fromisoformat(day) - timedelta(days=n))
+
+    # Thirteen stretches of 30 full days, a twelfth of a year apart: the last ends on the last full day, the first a year before it.
+    stretches = [[v | {"date": d} for d, v in full if d <= ago(full[-1][0], round((12 - i) * 365 / 12))][-30:] for i in range(13)]
+    stretches = [s if len(s) == 30 else None for s in stretches]
+    month = stretches[-1]
+    # Days of a flood of addresses, more than 5 times their month's middle day, are left out of the count of addresses.
+    middle = {m: statistics.median(v["uniques"] for d, v in full if d[:7] == m) for m in {d[:7] for d, _ in full}}
+    addresses = lambda days: days and statistics.median(v["uniques"] for v in days if v["uniques"] <= 5 * middle[v["date"][:7]])
+
+    def largest(counts):
+        """The TOP largest of some counts and the sum of them all."""
+        return {"all": sum(counts.values()), "top": dict(counts.most_common(TOP))}
+
+    def summed(field):
+        return largest(sum((Counter(v[field]["counts"]) for v in month), Counter()))
+
+    uses, asked = Counter(), Counter()
+    for v in month:
+        for kind, routes_ in v["routes"]["counts"].items():
+            for route, (n, _) in routes_.items():
+                uses[use_of(kind, route)] += n
+                if kind == "API":
+                    asked[route[route.index("/"):]] += n
+
+    def failed(parts):
+        """The share of some status counts that are Bitview's or its tunnel's failure to answer, None without any."""
+        n = sum((Counter(p) for p in parts), Counter())
+        return round(sum(v for k, v in n.items() if k[0] == "5") / sum(n.values()), 9) if n else None
+
+    hours = {f"{d}T{h}:00:00Z": v for d, x in stored[-3:] for h, v in x.get("hours", {}).items()}
+    recent = [v for h, v in hours.items() if stamp(end - timedelta(days=1)) <= h < through]
+    # The status counts of the 365 days before today, and of today so far from its hours. At midnight today is the day just over.
+    today, by_date = str((end - timedelta(hours=1)).date()), dict(stored)
+    counts = {d: [by_date[d]["status"]["counts"]] if "status" in by_date.get(d, {}) else [] for d in (ago(today, n) for n in range(365, 0, -1))}
+    counts[today] = [v["status"] for h, v in hours.items() if h[:10] == today and h < through and "status" in v]
+
+    typical = lambda rows, p: statistics.median(v["origin"][p] for v in rows if "origin" in v)
+    times = lambda rows: {"p50": typical(rows, "p50"), "p95": typical(rows, "p95")}
+    change = next(d for d, v in stored if "hosts" in v)
+    since = [(d, v) for d, v in full if d >= change and "origin" in v]
+    weeks = {}
+    for d, v in since:
+        weeks.setdefault((date.fromisoformat(d) - date.fromisoformat(change)).days // 7, []).append((d, v))
+
+    out = {
+        "through": through, "change": change,
+        "perSecond": [s and round(sum(v["requests"] for v in s) / 30 / 86400, 4) for s in stretches],
+        "uniques": {"now": addresses(month), "yearAgo": addresses(stretches[0])},
+        "failed": {"day": failed(v["status"] for v in recent if "status" in v), "month": failed(c for d in list(counts)[-31:-1] for c in counts[d]),
+                   "days": {d: failed(c) for d, c in counts.items()}},
+        "origin": {**times(recent), "weeks": {w[0][0]: times([v for _, v in w]) for w in weeks.values() if len(w) > 3}},
+        "uses": largest(uses), "bots": summed("bots"), "countries": summed("countries"),
+        "asked": [t for t, _ in asked.most_common(10)],
+    }
+    (DATA / "page.json").write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
 def firewall(zone, start, end, public):
     """(hours, days) for [start, end): firewall events on the `public` hosts per hour, and per day breakdowns by action,
     by security feature (source) and by rule name, the feature's own name when the rule has none. Only these fields of
@@ -880,6 +966,13 @@ def main():
     months = sorted(p.stem for p in DATA.glob("????-??.json"))
     (DATA / "index.json").write_text(json.dumps({"months": months}) + "\n")
     (DATA / "now.json").write_text(json.dumps({"pulled": stamp(now.replace(second=0)), "through": stamp(end), "hosts": hosts, "tunnels": tunnels_now}) + "\n")
+    # A fault here leaves the last page.json, whose "through" the page reads, and everything else goes out.
+    try:
+        write_page(end)
+        whole = True
+    except Exception:
+        traceback.print_exc()
+        whole = False
 
     git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], check=True)
     git("add", "data", "README.md")
@@ -890,6 +983,8 @@ def main():
         subprocess.run(["git", "-C", str(REPO), "rebase", "--abort"])
         sys.exit("git pull --rebase failed (above): the data commits stay local, unrebased")
     git("push", "-q", "origin", "HEAD")
+    if not whole:
+        sys.exit(f"data/page.json not written (above), the rest done through {stamp(end)}")
     print(f"done through {stamp(end)}")
 
 
