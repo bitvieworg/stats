@@ -724,12 +724,9 @@ def write_page(end, day, chain):
     ago = lambda day, n: str(date.fromisoformat(day) - timedelta(days=n))
 
     # Thirteen stretches of 30 full days, a twelfth of a year apart: the last ends on the last full day, the first a year before it.
-    stretches = [[v | {"date": d} for d, v in full if d <= ago(full[-1][0], round((12 - i) * 365 / 12))][-30:] for i in range(13)]
+    stretches = [[v for d, v in full if d <= ago(full[-1][0], round((12 - i) * 365 / 12))][-30:] for i in range(13)]
     stretches = [s if len(s) == 30 else None for s in stretches]
     month = stretches[-1]
-    # Days of a flood of addresses, more than 5 times their month's middle day, are left out of the count of addresses.
-    middle = {m: statistics.median(v["uniques"] for d, v in full if d[:7] == m) for m in {d[:7] for d, _ in full}}
-    addresses = lambda days: days and statistics.median(v["uniques"] for v in days if v["uniques"] <= 5 * middle[v["date"][:7]])
 
     def largest(counts):
         """The TOP largest of some counts and the sum of them all."""
@@ -784,7 +781,7 @@ def write_page(end, day, chain):
     out = {
         "through": through, "change": change,
         "perSecond": [s and round(sum(v["requests"] for v in s) / 30 / 86400, 4) for s in stretches],
-        "uniques": [addresses(s) for s in stretches],
+        "uniques": [s and statistics.median(v["uniques"] for v in s) for s in stretches],
         "ends": dict(ends), "sent": {"bytes": sum(v["bytes"] for v in month), "copies": sum(v["cachedBytes"] for v in month), "chain": chain},
         "clock": {"hours": [round(x, 2) for x in clock], "least": [least, round(rates[least], 2)], "most": [most, round(rates[most], 2)]},
         "failed": {"day": failed(v["status"] for v in recent if "status" in v), "days": {d: failed(c) for d, c in counts.items()}},

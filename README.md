@@ -118,7 +118,7 @@ turned off and deleted that day.
 shows of them.
 `data/page.json` holds the other sums the page shows, made by the same run from the days above, as of its `through`:
 requests in an average second over thirteen stretches of 30 full days, a twelfth of a year apart (`perSecond`), and the middle
-day's unique IPs in each of them, days of a flood left out (`uniques`); the share of requests that got a 5xx, by day and over
+day's unique IPs in each of them (`uniques`); the share of requests that got a 5xx, by day and over
 the last 24 hours (`failed`); origin times of all requests of the last 24 hours, asked of Cloudflare as
 one, and by week those of its middle day (`origin`).
 Of the last 30 full days: what came of the requests, by status: answered, not there (404 and 410), hung up on before the answer
