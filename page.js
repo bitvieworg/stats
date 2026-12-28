@@ -122,7 +122,7 @@ const question = Promise.all([ask(), document.fonts.ready]).then(([a]) => {
 if (!f?.ends) f = null; // The form before, still in the browser's cache for some minutes after both changed.
 tell();
 if (f) {
-  const now = usual(f), ago = f.perSecond[0], n = Math.round(now), days = Object.entries(f.failed.days).map(([date, lost]) => ({ date, lost }));
+  const now = usual(f), ago = f.perSecond[0], month = f.perSecond.at(-2) ?? null, n = Math.round(now), days = Object.entries(f.failed.days).map(([date, lost]) => ({ date, lost }));
   // -------------------------------------------------------------- up until now
   const year = days.slice(-ROW * 13), holes = year.filter((d) => d.lost !== null && d.lost > BAD);
   const last = holes[holes.length - 1];
@@ -171,7 +171,7 @@ if (f) {
   slider.addEventListener("input", () => read(slider.valueAsNumber));
 
   // -------------------------------------------------------------- used
-  say("used", `Bitview gets ${many(now)} question${n <= 1 ? "" : "s"} a second. ${ago === null ? "" : many(now) === many(ago) ? "A year ago it was about the same." : `A year ago it was ${many(ago)}.`}`);
+  say("used", `Bitview gets ${many(now)} question${n <= 1 ? "" : "s"} a second. ${[month !== null && `In the 30 days before it was ${many(month)}.`, ago !== null && `A year ago it was ${many(ago)}.`].filter(Boolean).join(" ")}`);
   // Both histories on one line of months: a month without either stands in neither.
   const months = f.perSecond.flatMap((n, i) => n === null || f.uniques[i] === null ? [] : [{ n, addresses: f.uniques[i] }]), people = months.map((m) => m.addresses), per = each(Math.max(...people), 20), before = f.uniques[0];
   say("addresses", `The pale cubes in front are the internet addresses they came from, ${commas(per)} to a cube: about ${rough(people.at(-1))} on a typical day${before === null ? "" : `, and about ${rough(before)} a year ago`}. One person can use several, and many people can share one.`);
